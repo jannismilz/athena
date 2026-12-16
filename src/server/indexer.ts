@@ -54,7 +54,12 @@ export async function indexPending(sql: Sql, embeddings: Embeddings): Promise<nu
   `
   for (const page of due) {
     const chunks = chunkMarkdown(page.markdown, page.title)
-    const vectors = await embeddings.embedPassages(chunks.map(passageText))
+    const vectors = await embeddings.embedPassages(chunks.map(passageText)).catch(async error => {
+      // Move this page to the back of the queue, so one page the service always
+      // rejects cannot hold up the others.
+      await sql`UPDATE pages SET index_after = now() + interval '1 minute' WHERE id = ${page.id}`
+      throw error
+    })
     await sql.begin(async tx => {
       // The page may have been purged while it was being embedded.
       const [live] = await tx`SELECT id FROM pages WHERE id = ${page.id} FOR UPDATE`

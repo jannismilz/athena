@@ -6,6 +6,7 @@
 
 import { Hono } from 'hono'
 import type { Sql } from './db.ts'
+import { POOR_SIMILARITY } from './search.ts'
 import type { Services } from './services.ts'
 
 const WRITE_TOOLS = [
@@ -20,9 +21,6 @@ const WRITE_TOOLS = [
   'save_conversation',
   'capture_note',
 ]
-
-/** Searches whose best vector match was below this found nothing useful. */
-const POOR_SIMILARITY = 0.8
 
 const DAY_MS = 86_400_000
 
