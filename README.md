@@ -116,7 +116,8 @@ Markdown is the only stored format. The browser and the server share one parser
 and one serializer, and the server normalizes every write with them. An AI's
 `* item` is stored as `- item`, so your next typo fix shows up in the diff as a
 typo fix and nothing else. If normalizing would change the words of a page, the
-server refuses the write. Raw HTML is kept as source and never runs.
+server refuses the write. Raw HTML is kept as source and never runs. A page can hold up to 200,000
+characters; beyond that, split it into subpages.
 
 ## Tools
 
@@ -292,6 +293,9 @@ with the dump; if you skip it, the indexer rebuilds it.
 - Five wrong passwords lock an address for 15 minutes, doubling up to 24 hours.
   After 20 failures in an hour from anywhere, Athena accepts one attempt every
   10 seconds. The counters live in Postgres, so a restart does not reset them.
+- The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything
+  else on the edge network could reach the wiki directly and forge it, so keep
+  that network to the proxy where you can.
 - Sessions are signed `HttpOnly` cookies that last 30 days. The signing key
   depends on the password, so changing it ends every session.
 - The server accepts writes from browsers only from its own origin.
