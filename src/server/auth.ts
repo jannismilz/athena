@@ -10,7 +10,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import type { Context, MiddlewareHandler } from 'hono'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
-import { getSetting, type Sql, setSetting } from './db.ts'
+import { getSetting, type Sql } from './db.ts'
 import { escapeHtml, htmlResponse, renderPage } from './html.ts'
 
 export const SESSION_COOKIE = 'athena_session'
@@ -177,7 +177,7 @@ export class Auth {
 
 /** Only local paths, so the login cannot be used to send you elsewhere. */
 export function safeNext(next: string | undefined): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return '/'
+  if (!next?.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return '/'
   return next
 }
 
