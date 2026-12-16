@@ -1469,10 +1469,10 @@ a.list-main:hover .list-title {
 .panel.wide {
   grid-column: 1 / -1;
 }
-.panel.notice {
+.panel.attention {
   border-color: var(--warning);
 }
-.panel.notice h2 {
+.panel.attention h2 {
   color: var(--warning);
 }
 .panel h2 {

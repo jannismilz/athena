@@ -221,7 +221,7 @@ function Card({
   children: React.ReactNode
 }) {
   return (
-    <section className={`panel ${wide ? 'wide' : ''} ${notice ? 'notice' : ''}`}>
+    <section className={`panel ${wide ? 'wide' : ''} ${notice ? 'attention' : ''}`}>
       <h2>{title}</h2>
       {note && <p className="panel-note">{note}</p>}
       {children}
