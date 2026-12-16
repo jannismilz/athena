@@ -1,0 +1,196 @@
+/**
+ * Postgres connection and schema.
+ *
+ * Postgres holds everything: pages, history, files, the search index, logins
+ * and statistics. One `pg_dump` is a complete backup.
+ */
+
+import postgres from 'postgres'
+
+export type Sql = postgres.Sql
+
+export function connect(url: string, max = 10): Sql {
+  return postgres(url, { max, onnotice: () => {} })
+}
+
+/**
+ * Ordered migrations, applied once each and recorded in `schema_migrations`.
+ * Never edit one that has shipped: add a new one.
+ */
+const MIGRATIONS: Array<{ name: string; sql: string }> = [
+  {
+    name: '001_initial',
+    sql: `
+      CREATE EXTENSION IF NOT EXISTS vector;
+
+      CREATE TABLE settings (
+        key   text PRIMARY KEY,
+        value text NOT NULL
+      );
+
+      CREATE TABLE spaces (
+        id         serial PRIMARY KEY,
+        name       text        NOT NULL,
+        slug       text        NOT NULL UNIQUE,
+        position   integer     NOT NULL DEFAULT 0,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE pages (
+        id           serial PRIMARY KEY,
+        space_id     integer     NOT NULL REFERENCES spaces (id),
+        parent_id    integer     REFERENCES pages (id) ON DELETE CASCADE,
+        position     integer     NOT NULL DEFAULT 0,
+        title        text        NOT NULL,
+        slug         text        NOT NULL,
+        markdown     text        NOT NULL DEFAULT '',
+        rev          integer     NOT NULL DEFAULT 1,
+        indexed_rev  integer     NOT NULL DEFAULT 0,
+        -- The indexer waits until then, so your typing is indexed once you pause.
+        index_after  timestamptz NOT NULL DEFAULT now(),
+        deleted_at   timestamptz,
+        -- The page whose delete sent this one to the trash, so they return together.
+        trashed_with integer,
+        search       tsvector GENERATED ALWAYS AS (
+          setweight(to_tsvector('simple', title), 'A') ||
+          setweight(to_tsvector('simple', markdown), 'B')
+        ) STORED,
+        created_at   timestamptz NOT NULL DEFAULT now(),
+        updated_at   timestamptz NOT NULL DEFAULT now(),
+        updated_by   text        NOT NULL DEFAULT ''
+      );
+      CREATE UNIQUE INDEX pages_live_slug_idx
+        ON pages (space_id, coalesce(parent_id, 0), slug) WHERE deleted_at IS NULL;
+      CREATE INDEX pages_parent_idx ON pages (parent_id);
+      CREATE INDEX pages_search_idx ON pages USING gin (search);
+      CREATE INDEX pages_unindexed_idx ON pages (index_after) WHERE indexed_rev < rev;
+
+      CREATE TABLE page_versions (
+        id          bigserial PRIMARY KEY,
+        page_id     integer     NOT NULL REFERENCES pages (id) ON DELETE CASCADE,
+        rev         integer     NOT NULL,
+        title       text        NOT NULL,
+        markdown    text        NOT NULL,
+        author      text        NOT NULL,
+        author_kind text        NOT NULL CHECK (author_kind IN ('human', 'ai')),
+        action      text        NOT NULL,
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        updated_at  timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX page_versions_page_idx ON page_versions (page_id, id DESC);
+
+      -- Old addresses. A path that matches a live page always wins over these.
+      CREATE TABLE path_aliases (
+        path       text PRIMARY KEY,
+        page_id    integer REFERENCES pages (id) ON DELETE CASCADE,
+        space_id   integer REFERENCES spaces (id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        CHECK ((page_id IS NULL) <> (space_id IS NULL))
+      );
+
+      CREATE TABLE files (
+        id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        name       text        NOT NULL,
+        mime       text        NOT NULL,
+        size       integer     NOT NULL,
+        data       bytea       NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE chunks (
+        page_id     integer NOT NULL REFERENCES pages (id) ON DELETE CASCADE,
+        chunk_index integer NOT NULL,
+        headings    text[]  NOT NULL DEFAULT '{}',
+        content     text    NOT NULL,
+        embedding   vector  NOT NULL,
+        PRIMARY KEY (page_id, chunk_index)
+      );
+
+      CREATE TABLE tokens (
+        id           serial PRIMARY KEY,
+        name         text        NOT NULL UNIQUE,
+        hash         text        NOT NULL UNIQUE,
+        created_at   timestamptz NOT NULL DEFAULT now(),
+        last_used_at timestamptz
+      );
+
+      CREATE TABLE oauth_clients (
+        id          text PRIMARY KEY,
+        name        text        NOT NULL,
+        metadata    jsonb       NOT NULL,
+        approved_at timestamptz,
+        created_at  timestamptz NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE oauth_tokens (
+        hash       text PRIMARY KEY,
+        kind       text        NOT NULL CHECK (kind IN ('code', 'access', 'refresh')),
+        client_id  text        NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        data       jsonb       NOT NULL DEFAULT '{}'::jsonb,
+        expires_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX oauth_tokens_client_idx ON oauth_tokens (client_id);
+
+      CREATE TABLE events (
+        id              bigserial PRIMARY KEY,
+        ts              timestamptz NOT NULL DEFAULT now(),
+        actor           text        NOT NULL,
+        tool            text        NOT NULL,
+        page_path       text,
+        query           text,
+        result_count    integer,
+        duration_ms     integer,
+        ok              boolean     NOT NULL DEFAULT true,
+        error           text,
+        -- Search quality: keyword hits and the best vector similarity.
+        keyword_hits    integer,
+        best_similarity real
+      );
+      CREATE INDEX events_ts_idx ON events (ts DESC);
+
+      CREATE TABLE login_failures (
+        ip text        NOT NULL,
+        ts timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX login_failures_ip_idx ON login_failures (ip, ts DESC);
+      CREATE INDEX login_failures_ts_idx ON login_failures (ts DESC);
+    `,
+  },
+]
+
+/** Arbitrary but fixed: identifies Athena's migration lock within Postgres. */
+const MIGRATION_LOCK_ID = 8_274_120
+
+export async function migrate(sql: Sql): Promise<string[]> {
+  return sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_ID})`
+    await tx`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        name       text PRIMARY KEY,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      )
+    `
+    const applied = new Set((await tx`SELECT name FROM schema_migrations`).map(r => r.name))
+    const ran: string[] = []
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.name)) continue
+      await tx.unsafe(migration.sql)
+      await tx`INSERT INTO schema_migrations (name) VALUES (${migration.name})`
+      ran.push(migration.name)
+    }
+    return ran
+  }) as Promise<string[]>
+}
+
+export async function getSetting(sql: Sql, key: string): Promise<string | null> {
+  const [row] = await sql`SELECT value FROM settings WHERE key = ${key}`
+  return row ? String(row.value) : null
+}
+
+export async function setSetting(sql: Sql, key: string, value: string): Promise<void> {
+  await sql`
+    INSERT INTO settings (key, value) VALUES (${key}, ${value})
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value
+  `
+}
