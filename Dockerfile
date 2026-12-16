@@ -23,10 +23,11 @@ WORKDIR /app
 RUN apk add --no-cache tini tzdata \
  && addgroup -g 10001 athena \
  && adduser -u 10001 -G athena -s /bin/sh -D athena
+# Owned by the app user: files keep their host permissions, which may not be world-readable.
 COPY --from=prod-deps /app/node_modules ./node_modules
-COPY package.json tsconfig.json ./
-COPY src ./src
-COPY --from=web /app/dist ./dist
+COPY --chown=athena:athena package.json tsconfig.json ./
+COPY --chown=athena:athena src ./src
+COPY --chown=athena:athena --from=web /app/dist ./dist
 ENV NODE_ENV=production PORT=3000
 USER athena
 EXPOSE 3000
