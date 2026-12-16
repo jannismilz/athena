@@ -94,7 +94,10 @@ export function buildApp(services: Services, options: { distDir?: string } = {})
     const file = Bun.file(path)
     if (!(await file.exists())) return c.notFound()
     return new Response(file, {
-      headers: { 'cache-control': 'public, max-age=31536000, immutable' },
+      headers: {
+        'content-type': file.type,
+        'cache-control': 'public, max-age=31536000, immutable',
+      },
     })
   })
   // Files from public/, copied to the root of dist/ by Vite.
