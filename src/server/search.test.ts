@@ -87,7 +87,7 @@ describe('searchPages', () => {
     expect(hits[0]).toMatchObject({ pageId: kubernetes, match: 'both' })
   })
 
-  test('a question in plain language still finds pages by keyword', async () => {
+  test('while search by meaning is down, a question in plain language still finds pages', async () => {
     fake.failing = true
     const { hits, keywordHits } = await search('when does the doctor see patients')
     expect(hits[0]).toMatchObject({ pageId: clinic, match: 'keyword' })

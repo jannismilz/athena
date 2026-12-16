@@ -62,15 +62,22 @@ export async function searchPages(
   const size = Math.min(Math.max(Math.trunc(limit) || 10, 1), 50)
   if (!text) return { hits: [], keywordHits: 0, bestSimilarity: null }
 
-  const [keyword, semantic] = await Promise.all([
-    keywordSearch(services.sql, text, size),
+  const [strict, semantic] = await Promise.all([
+    keywordSearch(services.sql, text, size, false),
     vectorSearch(services, text, size).catch(error => {
       log.warn('semantic search unavailable, keyword results only', {
         error: errorMessage(error),
       })
-      return { ranked: [], bestSimilarity: null }
+      return null
     }),
   ])
+  // Questions in plain language rarely contain every word of a page. Search by
+  // meaning answers those; while it is down, pages matching any word rank
+  // instead. Only the strict matches count as keyword hits for the statistics.
+  const keyword =
+    !semantic && !strict.ranked.length
+      ? { ...(await keywordSearch(services.sql, text, size, true)), total: 0 }
+      : strict
 
   const fused = new Map<number, { score: number; keyword?: Ranked; semantic?: Ranked }>()
   const add = (list: Ranked[], kind: 'keyword' | 'semantic') =>
@@ -81,7 +88,7 @@ export async function searchPages(
       fused.set(hit.pageId, entry)
     })
   add(keyword.ranked, 'keyword')
-  add(semantic.ranked, 'semantic')
+  add(semantic?.ranked ?? [], 'semantic')
 
   const top = [...fused.values()].sort((a, b) => b.score - a.score).slice(0, size)
   const paths = await pathsOf(
@@ -101,13 +108,14 @@ export async function searchPages(
       score,
     }
   })
-  return { hits, keywordHits: keyword.total, bestSimilarity: semantic.bestSimilarity }
+  return { hits, keywordHits: keyword.total, bestSimilarity: semantic?.bestSimilarity ?? null }
 }
 
 async function keywordSearch(
   sql: Sql,
   text: string,
   size: number,
+  anyWord: boolean,
 ): Promise<{ ranked: Ranked[]; total: number }> {
   const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu)
   if (!words) return { ranked: [], total: 0 }
@@ -115,12 +123,12 @@ async function keywordSearch(
   // Skipped when the query uses websearch syntax, whose meaning they would blur.
   const operators = /"|(^|\s)-|\bor\b/i.test(text)
   const prefixes = (join: '&' | '|') => words.map(w => `${w}:*`).join(` ${join} `)
-  const run = (any: boolean) => sql`
+  const rows = await sql`
     WITH q AS (
       SELECT ${
         operators
           ? sql`websearch_to_tsquery('simple', ${text})`
-          : any
+          : anyWord
             ? sql`to_tsquery('simple', ${prefixes('|')})`
             : sql`websearch_to_tsquery('simple', ${text}) || to_tsquery('simple', ${prefixes('&')})`
       } AS query
@@ -134,12 +142,6 @@ async function keywordSearch(
     ORDER BY ts_rank(search, q.query) DESC, updated_at DESC
     LIMIT ${size}
   `
-  let rows = await run(false)
-  // Questions in plain language rarely contain every word of the page. With no
-  // page matching all words, pages matching any word still rank, but they do not
-  // count as keyword hits for the search quality statistics.
-  const total = Number(rows[0]?.total ?? 0)
-  if (!rows.length && !operators && words.length > 1) rows = await run(true)
   return {
     ranked: rows.map(row => ({
       pageId: row.id,
@@ -147,7 +149,7 @@ async function keywordSearch(
       headings: [],
       snippet: clip(row.snippet),
     })),
-    total,
+    total: Number(rows[0]?.total ?? 0),
   }
 }
 
