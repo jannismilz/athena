@@ -101,7 +101,8 @@ export function buildApp(services: Services, options: { distDir?: string } = {})
   for (const name of ['favicon.svg', 'theme.js']) {
     app.get(`/${name}`, async c => {
       const file = Bun.file(join(dist, name))
-      return (await file.exists()) ? new Response(file) : c.notFound()
+      if (!(await file.exists())) return c.notFound()
+      return new Response(file, { headers: { 'content-type': file.type } })
     })
   }
   app.use('*', auth.requireLogin())
