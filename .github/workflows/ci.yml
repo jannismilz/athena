@@ -41,6 +41,31 @@ jobs:
       - name: build the browser app
         run: bun run build
 
+  e2e:
+    runs-on: ubuntu-latest
+    needs: check
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: athena
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: athena_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U athena" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      E2E_DATABASE_URL: postgres://athena:test@127.0.0.1:5432/athena_e2e
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - name: login, edit and reload, an AI conflict, print
+        run: bun run e2e
+
   image:
     runs-on: ubuntu-latest
     needs: check

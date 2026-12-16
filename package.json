@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "bun test"
+    "test": "bun test",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@hono/mcp": "^0.4.0",
