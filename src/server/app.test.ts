@@ -21,6 +21,7 @@ const pages = new PageService(sql, { normalize: text => text })
 const auth = await Auth.create(sql, { password: PASSWORD, publicUrl: ORIGIN, trustProxy: 1 })
 const dist = await mkdtemp(join(tmpdir(), 'athena-dist-'))
 await writeFile(join(dist, 'index.html'), '<!doctype html><title>app</title>')
+await writeFile(join(dist, 'theme.js'), '// theme')
 const app = buildApp({ config, sql, pages, auth }, { distDir: dist })
 
 const cookie = `${SESSION_COOKIE}=${auth.mintSession()}`
@@ -40,6 +41,12 @@ test('the app and the API need a login', async () => {
   const loggedIn = await app.request('/p/work/dns', { headers: { cookie } })
   expect(loggedIn.status).toBe(200)
   expect(loggedIn.headers.get('content-security-policy')).toContain("script-src 'self'")
+})
+
+test('the theme script loads before login, as JavaScript', async () => {
+  const response = await app.request('/theme.js')
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toContain('javascript')
 })
 
 test('logging in sets a session cookie and goes where you wanted', async () => {

@@ -97,10 +97,13 @@ export function buildApp(services: Services, options: { distDir?: string } = {})
       headers: { 'cache-control': 'public, max-age=31536000, immutable' },
     })
   })
-  app.get('/favicon.svg', async c => {
-    const file = Bun.file(join(dist, 'favicon.svg'))
-    return (await file.exists()) ? new Response(file) : c.notFound()
-  })
+  // Files from public/, copied to the root of dist/ by Vite.
+  for (const name of ['favicon.svg', 'theme.js']) {
+    app.get(`/${name}`, async c => {
+      const file = Bun.file(join(dist, name))
+      return (await file.exists()) ? new Response(file) : c.notFound()
+    })
+  }
   app.use('*', auth.requireLogin())
   app.get('*', async c => {
     const index = Bun.file(join(dist, 'index.html'))
