@@ -114,11 +114,16 @@ async function keywordSearch(
   // Prefixes find a word while it is still being typed (`kube` finds `kubernetes`).
   // Skipped when the query uses websearch syntax, whose meaning they would blur.
   const operators = /"|(^|\s)-|\bor\b/i.test(text)
-  const prefix = operators ? null : words.map(w => `${w}:*`).join(' & ')
-  const rows = await sql`
+  const prefixes = (join: '&' | '|') => words.map(w => `${w}:*`).join(` ${join} `)
+  const run = (any: boolean) => sql`
     WITH q AS (
-      SELECT websearch_to_tsquery('simple', ${text})
-             ${prefix ? sql`|| to_tsquery('simple', ${prefix})` : sql``} AS query
+      SELECT ${
+        operators
+          ? sql`websearch_to_tsquery('simple', ${text})`
+          : any
+            ? sql`to_tsquery('simple', ${prefixes('|')})`
+            : sql`websearch_to_tsquery('simple', ${text}) || to_tsquery('simple', ${prefixes('&')})`
+      } AS query
     )
     SELECT id, title, count(*) OVER () AS total,
            ts_headline('simple', markdown, q.query,
@@ -129,6 +134,12 @@ async function keywordSearch(
     ORDER BY ts_rank(search, q.query) DESC, updated_at DESC
     LIMIT ${size}
   `
+  let rows = await run(false)
+  // Questions in plain language rarely contain every word of the page. With no
+  // page matching all words, pages matching any word still rank, but they do not
+  // count as keyword hits for the search quality statistics.
+  const total = Number(rows[0]?.total ?? 0)
+  if (!rows.length && !operators && words.length > 1) rows = await run(true)
   return {
     ranked: rows.map(row => ({
       pageId: row.id,
@@ -136,7 +147,7 @@ async function keywordSearch(
       headings: [],
       snippet: clip(row.snippet),
     })),
-    total: Number(rows[0]?.total ?? 0),
+    total,
   }
 }
 

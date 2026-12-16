@@ -87,6 +87,14 @@ describe('searchPages', () => {
     expect(hits[0]).toMatchObject({ pageId: kubernetes, match: 'both' })
   })
 
+  test('a question in plain language still finds pages by keyword', async () => {
+    fake.failing = true
+    const { hits, keywordHits } = await search('when does the doctor see patients')
+    expect(hits[0]).toMatchObject({ pageId: clinic, match: 'keyword' })
+    // No page has every word, so it counts as a poor search in the statistics.
+    expect(keywordHits).toBe(0)
+  })
+
   test('finds by meaning without a shared word', async () => {
     const { hits, keywordHits, bestSimilarity } = await search('automobile')
     expect(keywordHits).toBe(0)
