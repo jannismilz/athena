@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2]
   pull_request:
 
 concurrency:
@@ -12,11 +12,25 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      # Tests run against a real Postgres. Search uses a fake embedding server.
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: athena
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: athena_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U athena" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://athena:test@127.0.0.1:5432/athena_test
+      NODE_ENV: test
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4
       - run: bun install --frozen-lockfile
       - name: typecheck
         run: bun run typecheck
@@ -24,55 +38,31 @@ jobs:
         run: bun run lint
       - name: test
         run: bun test
+      - name: build the browser app
+        run: bun run build
 
-  images:
-    runs-on: ubuntu-latest
-    needs: check
-    strategy:
-      fail-fast: false
-      matrix:
-        service: [mcp, indexer, dashboard]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - name: build ${{ matrix.service }}
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: ${{ matrix.service }}
-          push: false
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
-
-  backup-image:
+  image:
     runs-on: ubuntu-latest
     needs: check
     steps:
       - uses: actions/checkout@v7
-      - name: shellcheck the backup scripts
-        run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck
-          shellcheck docker/backup/*.sh
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
-          context: docker/backup
+          context: .
           push: false
-          cache-from: type=gha,scope=backup
-          cache-to: type=gha,mode=max,scope=backup
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: the compose file must be valid with only the required secrets set
+      - name: the compose file must be valid with only the required values set
         run: |
           cp .env.example .env
+          sed -i 's/^WIKI_PASSWORD=.*/WIKI_PASSWORD=ci-password-0123456789/' .env
           sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' .env
-          sed -i 's/^WIKI_API_TOKEN=.*/WIKI_API_TOKEN=ci/' .env
-          sed -i 's/^MCP_TOKEN=.*/MCP_TOKEN=ci/' .env
-          sed -i 's/^DASHBOARD_TOKEN=.*/DASHBOARD_TOKEN=ci/' .env
-          sed -i 's|^MCP_PUBLIC_URL=.*|MCP_PUBLIC_URL=https://athena-mcp.example.com|' .env
           docker compose config --quiet
           echo "no container may publish a port"
           test "$(docker compose config | grep -c published)" -eq 0

@@ -1,0 +1,10 @@
+.git
+node_modules
+dist
+data
+.env
+tests
+test-results
+playwright-report
+website
+docs
