@@ -30,13 +30,19 @@ export const RawHtml = Node.create({
   name: 'rawHtml',
   group: 'block',
   atom: true,
-  // Wins over the code block's `pre` rule when HTML is pasted.
-  priority: 1100,
   addAttributes() {
     return { source: { default: '' } }
   },
   parseHTML() {
-    return [{ tag: 'pre[data-raw-html]', getAttrs: element => ({ source: element.textContent }) }]
+    // The rule priority (not the extension's, which would make this the schema's default block)
+    // wins over the code block's `pre` rule when HTML is pasted.
+    return [
+      {
+        tag: 'pre[data-raw-html]',
+        priority: 60,
+        getAttrs: element => ({ source: element.textContent }),
+      },
+    ]
   },
   renderHTML({ node }) {
     return ['pre', { 'data-raw-html': '' }, node.attrs.source]
@@ -140,12 +146,11 @@ function matchFootnote(src: string): string {
  */
 export const RawInline = Mark.create({
   name: 'rawInline',
-  // Its parse rule must win over the code mark's `code` rule.
-  priority: 101,
   code: true,
   inclusive: false,
   parseHTML() {
-    return [{ tag: 'code[data-raw-inline]' }]
+    // Wins over the code mark's `code` rule.
+    return [{ tag: 'code[data-raw-inline]', priority: 60 }]
   },
   renderHTML() {
     return ['code', { 'data-raw-inline': '' }, 0]
@@ -308,6 +313,29 @@ const MarkdownTaskList = TaskList.extend({
   },
 })
 
+// Tiptap's own ordered list tokenizer strips one space too few from continuation lines
+// (`1. ` is three wide), so a code block in an ordered list item gained a space on every round.
+// We let marked parse ordered lists like bullet lists (CommonMark), so the tokenizer never
+// matches, and parse the items like bullet list items (Tiptap's version skips inline Markdown
+// for marked's tokens).
+const OrderedList = fromKit('orderedList').extend({
+  markdownTokenizer: {
+    name: 'orderedList',
+    level: 'block',
+    start: () => -1,
+    tokenize: () => undefined,
+  },
+  parseMarkdown: (token: MarkdownToken, h: MarkdownParseHelpers) => {
+    if (token.type !== 'list' || !token.ordered) return []
+    const start = typeof token.start === 'number' ? token.start : 1
+    return h.createNode(
+      'orderedList',
+      start === 1 ? undefined : { start },
+      h.parseChildren(token.items ?? []),
+    )
+  },
+})
+
 // Code may share text with other marks, so `[`f()`](url)` and `**`x`**` keep their link or bold
 // (Tiptap's code mark excludes all marks, which made such docs invalid for the editor).
 const Code = fromKit('code').extend({ excludes: 'code' })
@@ -384,6 +412,7 @@ export const markdownExtensions: AnyExtension[] = [
     hardBreak: false,
     link: false,
     listItem: false,
+    orderedList: false,
     code: false,
   }),
   Document,
@@ -393,6 +422,7 @@ export const markdownExtensions: AnyExtension[] = [
   HardBreak,
   Link,
   ListItem,
+  OrderedList,
   Code,
   TableKit.configure({ table: false }),
   MarkdownTable,

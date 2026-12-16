@@ -59,6 +59,10 @@ const samples: { name: string; in: string; out?: string }[] = [
     out: '```py\nx = 1\n```\n\n```\nindented\n```\n',
   },
   {
+    name: 'code in ordered list',
+    in: '1. Clone:\n   ```bash\n   git clone x\n     cd repo\n   ```\n2. Next\n   1. nested *em*\n',
+  },
+  {
     name: 'indented fence',
     in: '  ```js\n  const x = 1\n  ```\n',
     out: '```js\nconst x = 1\n```\n',
@@ -157,6 +161,12 @@ describe('specific normalizations', () => {
     let markdown = normalize(start)
     for (let i = 0; i < 5; i += 1) markdown = normalize(markdown)
     expect(markdown).toBe(normalize(start))
+  })
+
+  test('the default block of the doc and table cells is a paragraph', () => {
+    expect(schema.topNodeType.contentMatch.defaultType?.name).toBe('paragraph')
+    expect(schema.nodes.tableCell?.contentMatch.defaultType?.name).toBe('paragraph')
+    expect(schema.nodes.tableHeader?.contentMatch.defaultType?.name).toBe('paragraph')
   })
 
   test('serialize ends with exactly one newline', () => {
@@ -307,6 +317,8 @@ function page(seed: number): string {
     () =>
       `\`\`\`${r.pick(['', 'ts', 'python', 'md'])}\n${word()} = ${word()}\n\n  ${word()}\n\`\`\``,
     () => `\`\`\`\`md\n\`\`\`js\n${word()}\n\`\`\`\n\`\`\`\``,
+    () =>
+      `1. ${sentence(2)}\n   \`\`\`sh\n   ${word()}\n     ${word()}\n   \`\`\`\n2. ${sentence(2)}\n   1. ${sentence(2)}`,
     () => `> ${sentence()}\n> ${sentence()}`,
     () => `> - ${sentence(2)}\n> - ${sentence(2)}`,
     () => r.pick(['---', '***', '___']),
