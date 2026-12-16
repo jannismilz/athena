@@ -71,6 +71,12 @@ export class ConflictError extends Error {
 
 /** Your edits merge into one version until a pause this long. */
 const MERGE_WINDOW = '10 minutes'
+/**
+ * Normalizing takes time that grows faster than the text: about 0.3 s for 30 KB
+ * and 2 s for 120 KB, during which the server answers nothing else.
+ */
+export const MAX_MARKDOWN_CHARS = 200_000
+
 /** Your typing is indexed once you pause this long. AI writes are indexed at once. */
 const HUMAN_INDEX_DELAY_MS = 10_000
 
@@ -111,6 +117,20 @@ export class PageService {
     options: { normalize: Normalize },
   ) {
     this.normalize = options.normalize
+  }
+
+  private normalizeChecked(markdown: string): string {
+    if (markdown.length > MAX_MARKDOWN_CHARS) {
+      throw new InvalidError(
+        `A page can be at most ${MAX_MARKDOWN_CHARS} characters. Split it into subpages.`,
+      )
+    }
+    try {
+      return this.normalize(markdown)
+    } catch (error) {
+      if (error instanceof RangeError) throw new InvalidError('The page is nested too deeply.')
+      throw error
+    }
   }
 
   // ── Spaces ──────────────────────────────────────────────────────────────
@@ -313,7 +333,7 @@ export class PageService {
     actor: Actor,
   ): Promise<Page> {
     const title = cleanTitle(input.title)
-    const markdown = this.normalize(input.markdown ?? '')
+    const markdown = this.normalizeChecked(input.markdown ?? '')
     const id = await this.sql.begin(async tx => {
       await lockStructure(tx)
       const parentId = input.parentId ?? null
@@ -371,7 +391,8 @@ export class PageService {
     change: { title?: string; markdown?: string; baseRev: number; updateSlug?: boolean },
     actor: Actor,
   ): Promise<Page> {
-    const markdown = change.markdown === undefined ? undefined : this.normalize(change.markdown)
+    const markdown =
+      change.markdown === undefined ? undefined : this.normalizeChecked(change.markdown)
     const title = change.title === undefined ? undefined : cleanTitle(change.title)
 
     const conflict = await this.sql.begin(async tx => {

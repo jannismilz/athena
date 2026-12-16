@@ -4,6 +4,7 @@ import {
   type Actor,
   ConflictError,
   InvalidError,
+  MAX_MARKDOWN_CHARS,
   NotFoundError,
   OWNER,
   PageService,
@@ -139,6 +140,20 @@ describe('saving', () => {
       CLAUDE,
     )
     expect(page.markdown).toBe('- a\n- b\n')
+  })
+
+  test('a page has a size limit, and nesting too deep is refused', async () => {
+    const page = await pages.createPage({ spaceId: work.id, title: 'Big' }, OWNER)
+    const big = 'x'.repeat(MAX_MARKDOWN_CHARS + 1)
+    expect(pages.savePage(page.id, { markdown: big, baseRev: 1 }, OWNER)).rejects.toBeInstanceOf(
+      InvalidError,
+    )
+    const deep = new PageService(sql, {
+      normalize: () => {
+        throw new RangeError('Maximum call stack size exceeded')
+      },
+    })
+    expect(deep.savePage(page.id, { markdown: '>', baseRev: 1 }, OWNER)).rejects.toThrow(/nested/)
   })
 
   test('a save from an old revision is refused and kept in the history', async () => {
