@@ -28,7 +28,7 @@ function cleanName(name: string): string {
   const base = name
     .split(/[\\/]/)
     .pop()
-    ?.replace(/[\u0000-\u001f"]/g, '')
+    ?.replace(/\p{Cc}|"/gu, '')
     .trim()
   return (base || 'file').slice(0, 200)
 }
