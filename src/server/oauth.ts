@@ -65,36 +65,42 @@ export type ConnectedClient = {
 
 // ── Who is on the other end ───────────────────────────────────────────────
 
-const SIGNATURES: Array<{ name: string; needles: string[] }> = [
-  { name: 'Claude', needles: ['claude', 'anthropic'] },
-  { name: 'ChatGPT', needles: ['chatgpt', 'openai'] },
-  { name: 'Cursor', needles: ['cursor'] },
-  { name: 'VS Code', needles: ['vscode', 'visual studio code'] },
-  { name: 'Zed', needles: ['zed.dev'] },
+/**
+ * Known assistants, recognized only by where they send the login back to. A
+ * client can call itself anything, but a code sent to claude.ai reaches Claude.
+ */
+const KNOWN: Array<{ name: string; matches: (uri: URL) => boolean }> = [
+  {
+    name: 'Claude',
+    matches: uri => uri.protocol === 'https:' && ['claude.ai', 'claude.com'].includes(uri.hostname),
+  },
+  {
+    name: 'ChatGPT',
+    matches: uri =>
+      uri.protocol === 'https:' && ['chatgpt.com', 'chat.openai.com'].includes(uri.hostname),
+  },
+  { name: 'Cursor', matches: uri => uri.protocol === 'cursor:' },
+  { name: 'VS Code', matches: uri => uri.protocol === 'vscode:' },
 ]
 
 /**
- * The author name for a registered client: a known assistant by its usual
- * name, else the name it registered with. Decided once at registration, shown
- * on the approval page, and never taken from a tool argument.
+ * The author name for a registered client. A known assistant gets its usual
+ * name only when every redirect address belongs to it. Anyone else gets the
+ * name it registered with plus where it returns to, such as `My Agent
+ * (agent.example)`, so a client cannot pass itself off as another. Decided once
+ * at registration, shown on the approval page, never taken from a tool argument.
  */
 export function actorFromClient(metadata: Partial<ClientMetadata>): string {
-  const haystack = [
-    metadata.client_name,
-    metadata.client_uri,
-    metadata.software_id,
-    ...(metadata.redirect_uris ?? []),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-  for (const { name, needles } of SIGNATURES) {
-    if (needles.some(needle => haystack.includes(needle))) return name
-  }
-  const declared = metadata.client_name?.replace(/\s+/g, ' ').trim().slice(0, 60)
+  const uris = (metadata.redirect_uris ?? []).filter(uri => URL.canParse(uri)).map(u => new URL(u))
+  const known = KNOWN.find(k => uris.length > 0 && uris.every(k.matches))
+  if (known) return known.name
+  let declared = metadata.client_name?.replace(/\s+/g, ' ').trim().slice(0, 60) || 'AI'
   // The history must never show an AI as you.
-  if (!declared || declared.toLowerCase() === OWNER.name.toLowerCase()) return 'AI'
-  return declared
+  if (declared.toLowerCase() === OWNER.name.toLowerCase()) declared = 'AI'
+  const first = uris[0]
+  if (!first) return declared
+  const where = first.protocol.startsWith('http') ? first.hostname : first.protocol.slice(0, -1)
+  return `${declared} (${where})`
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -464,6 +470,13 @@ export function oauthRoutes(services: Services): Hono {
       return errorPage('The AI client asked to return to an address it did not register.')
     }
 
+    // Before any redirect to the client: otherwise anyone could register a client
+    // and use this server to bounce visitors to an address of their choice.
+    if (!auth.isLoggedIn(c)) {
+      const back = c.req.path + new URL(c.req.url).search
+      return c.redirect(`/login?next=${encodeURIComponent(back)}`, 302)
+    }
+
     const fail = (error: string, description: string) =>
       c.redirect(
         withParams(redirectUri, {
@@ -485,10 +498,6 @@ export function oauthRoutes(services: Services): Hono {
       return fail('invalid_target', `This server only grants access to ${issuer}/mcp.`)
     }
 
-    if (!auth.isLoggedIn(c)) {
-      const back = c.req.path + new URL(c.req.url).search
-      return c.redirect(`/login?next=${encodeURIComponent(back)}`, 302)
-    }
     const grant: Grant = {
       clientId: client.id,
       redirectUri,

@@ -345,6 +345,18 @@ describe('the authorization flow', () => {
     )
   })
 
+  test('without your session nothing is sent to the client, not even an error', async () => {
+    const { body: client } = await register({ redirect_uris: ['https://evil.example/cb'] })
+    const response = await app.request(
+      authorizeUrl(client.client_id, '', {
+        redirect_uri: 'https://evil.example/cb',
+        response_type: 'x',
+      }),
+    )
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toStartWith('/login?next=')
+  })
+
   test('a confidential client authenticates with its secret', async () => {
     const { client, tokens } = await connectClaude({
       token_endpoint_auth_method: 'client_secret_basic',
@@ -392,9 +404,24 @@ describe('registration', () => {
       'Cursor',
     )
     expect(actorFromClient({ client_name: 'My Agent', redirect_uris: ['https://a.example'] })).toBe(
-      'My Agent',
+      'My Agent (a.example)',
     )
-    expect(actorFromClient({ client_name: 'you', redirect_uris: ['https://a.example'] })).toBe('AI')
+    expect(actorFromClient({ client_name: 'you', redirect_uris: ['https://a.example'] })).toBe(
+      'AI (a.example)',
+    )
+    // A name or a look-alike address is not enough to be shown as Claude.
+    expect(
+      actorFromClient({
+        client_name: 'Claude',
+        redirect_uris: ['https://claude-ai.evil.example/cb'],
+      }),
+    ).toBe('Claude (claude-ai.evil.example)')
+    expect(
+      actorFromClient({
+        client_name: 'Claude',
+        redirect_uris: [CALLBACK, 'https://evil.example/cb'],
+      }),
+    ).toBe('Claude (claude.ai)')
   })
 })
 
