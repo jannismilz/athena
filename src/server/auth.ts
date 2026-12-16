@@ -36,6 +36,8 @@ export function secretsEqual(presented: string, expected: string): boolean {
 export class Auth {
   /** Only kept in memory: a restart allows one extra attempt, the counters stay. */
   private lastSlowAttempt = 0
+  /** Attempts run one at a time, so parallel guesses cannot all read the same old counts. */
+  private queue: Promise<unknown> = Promise.resolve()
 
   private constructor(
     private readonly sql: Sql,
@@ -130,7 +132,13 @@ export class Auth {
    * address for 15 minutes, doubling up to 24 hours. After 20 failures in an
    * hour from anywhere, one attempt per 10 seconds is accepted.
    */
-  async attempt(ip: string, password: string, now = Date.now()): Promise<AttemptResult> {
+  attempt(ip: string, password: string, now?: number): Promise<AttemptResult> {
+    const run = this.queue.then(() => this.check(ip, password, now ?? Date.now()))
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  private async check(ip: string, password: string, now: number): Promise<AttemptResult> {
     const [counts] = await this.sql`
       SELECT
         count(*) FILTER (WHERE ts > ${new Date(now - 3_600_000)})::int AS global_hour,
@@ -177,7 +185,9 @@ export class Auth {
 
 /** Only local paths, so the login cannot be used to send you elsewhere. */
 export function safeNext(next: string | undefined): string {
-  if (!next?.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return '/'
+  // Browsers drop tabs and newlines in URLs and read a backslash as a slash, so
+  // `/<tab>/evil.example` would leave the site. Only a plain local path is allowed.
+  if (!next?.startsWith('/') || next.startsWith('//') || /[\\\p{Cc}]/u.test(next)) return '/'
   return next
 }
 

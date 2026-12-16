@@ -66,6 +66,16 @@ describe('rate limiter', () => {
     expect(left?.n).toBe(0)
   })
 
+  test('parallel guesses are counted one by one', async () => {
+    const ip = '203.0.113.9'
+    const now = Date.parse('2026-04-01T00:00:00Z')
+    const results = await Promise.all(
+      Array.from({ length: 30 }, () => auth.attempt(ip, 'wrong', now)),
+    )
+    expect(results.filter(r => !r.ok && r.retryAfter === null)).toHaveLength(5)
+    await sql`DELETE FROM login_failures`
+  })
+
   test('the lock never exceeds 24 hours', async () => {
     const ip = '203.0.113.3'
     const now = Date.parse('2026-02-01T00:00:00Z')
@@ -106,4 +116,7 @@ test('helpers', () => {
   expect(safeNext('/p/work')).toBe('/p/work')
   expect(safeNext('//evil.example')).toBe('/')
   expect(safeNext('https://evil.example')).toBe('/')
+  expect(safeNext('/\t/evil.example')).toBe('/')
+  expect(safeNext('/\\evil.example')).toBe('/')
+  expect(safeNext('/x\r\nSet-Cookie: a=b')).toBe('/')
 })
