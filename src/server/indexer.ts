@@ -55,9 +55,11 @@ export async function indexPending(sql: Sql, embeddings: Embeddings): Promise<nu
   for (const page of due) {
     const chunks = chunkMarkdown(page.markdown, page.title)
     const vectors = await embeddings.embedPassages(chunks.map(passageText)).catch(async error => {
-      // Move this page to the back of the queue, so one page the service always
-      // rejects cannot hold up the others.
-      await sql`UPDATE pages SET index_after = now() + interval '1 minute' WHERE id = ${page.id}`
+      // A 4xx is about this page's text, not an outage. Move the page to the back
+      // of the queue, so one page the service always rejects cannot hold up the others.
+      if (/HTTP 4\d\d/.test(errorMessage(error))) {
+        await sql`UPDATE pages SET index_after = now() + interval '10 minutes' WHERE id = ${page.id}`
+      }
       throw error
     })
     await sql.begin(async tx => {
