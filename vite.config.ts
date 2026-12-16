@@ -10,9 +10,17 @@ export default defineConfig({
   build: { outDir: 'dist', emptyOutDir: true },
   server: {
     proxy: Object.fromEntries(
-      ['/api', '/files', '/login', '/logout', '/mcp', '/authorize', '/token', '/register', '/.well-known'].map(
-        path => [path, server],
-      ),
+      [
+        '/api',
+        '/files',
+        '/login',
+        '/logout',
+        '/mcp',
+        '/authorize',
+        '/token',
+        '/register',
+        '/.well-known',
+      ].map(path => [path, server]),
     ),
   },
 })
