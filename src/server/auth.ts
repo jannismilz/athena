@@ -190,7 +190,7 @@ function loginPage(next: string, error?: string, status = 200): Response {
       ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
       <form method="post" action="/login">
         <input type="hidden" name="next" value="${escapeHtml(next)}">
-        <input type="password" name="password" autocomplete="current-password" autofocus required>
+        <input type="password" name="password" aria-label="Password" autocomplete="current-password" autofocus required>
         <div class="row"><button type="submit">Log in</button></div>
       </form>`,
     ),
