@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Athena, a personal wiki your AI writes to</title>
-<meta name="description" content="Athena connects Claude, ChatGPT or Cursor to your own Wiki.js. Your assistant searches it, reads it, and files notes and conversations back into it as plain Markdown pages. Self-hosted, Apache-2.0.">
+<meta name="description" content="Athena is a small wiki with an MCP server built in. You edit pages in the browser, and Claude, ChatGPT or Cursor search them, read them and file notes and conversations back as plain Markdown. Self-hosted, Apache-2.0.">
 <meta property="og:title" content="Athena, a personal wiki your AI writes to">
 <meta property="og:description" content="Self-hosted. Your assistant searches, reads and writes your wiki. Every page is plain Markdown you keep.">
 <meta property="og:type" content="website">
@@ -622,7 +622,7 @@ p code, td code, li code {
     <nav>
       <a href="#uses">In use</a>
       <a href="#mechanism">Mechanism</a>
-      <a href="#dashboard">Dashboard</a>
+      <a href="#statistics">Statistics</a>
       <a href="#install">Install</a>
       <a href="https://github.com/jannismilz/athena">Source</a>
     </nav>
@@ -640,7 +640,7 @@ p code, td code, li code {
       <li><a href="#uses">in-use</a></li>
       <li><a href="#mechanism">mechanism</a></li>
       <li><a href="#tools">tools</a></li>
-      <li><a href="#dashboard">dashboard</a></li>
+      <li><a href="#statistics">statistics</a></li>
       <li><a href="#install">install</a></li>
     </ol>
   </aside>
@@ -651,9 +651,9 @@ p code, td code, li code {
       <p class="eyebrow">Self-hosted · Apache-2.0</p>
       <h1>A personal wiki your AI writes to.</h1>
       <p class="lede">
-        Athena connects Claude, ChatGPT or Cursor to your own Wiki.js. Your assistant
-        searches it, reads it, and files what you tell it back into it as plain
-        Markdown pages you can browse and edit yourself.
+        Athena is a small wiki with an MCP server built in. You browse and edit pages in
+        the browser like in Notion. Your assistant searches the same pages, reads them,
+        and files what you tell it back as plain Markdown.
       </p>
       <div class="actions">
         <a class="btn btn-solid" href="#install">Install it</a>
@@ -673,7 +673,7 @@ p code, td code, li code {
             <div class="h1">Infrastructure</div>
             <div class="h2">Decisions</div>
             <p class="body">Staging stays on the smaller instance until Q3, to keep budget available for the migration.</p>
-            <div class="stamp">created: you, 2026-03-04 09:12<br>updated: Assistant, 2026-08-18 14:03</div>
+            <div class="stamp">history: you, 2026-03-04 09:12<br>history: Claude, 2026-08-18 14:03</div>
           </div>
         </div>
       </div>
@@ -683,8 +683,8 @@ p code, td code, li code {
       <p class="eyebrow">Properties</p>
       <h2>What you actually get</h2>
       <p class="note">
-        Most AI memory is a store you cannot open. This one is a wiki, and Wiki.js stays
-        the source of truth for every page.
+        Most AI memory is a store you cannot open. This one is a wiki you can open, edit and
+        search yourself, and every page is plain Markdown in Postgres.
       </p>
 
       <div class="cards">
@@ -695,26 +695,27 @@ p code, td code, li code {
              other's hits.</p>
         </article>
         <article class="card">
-          <h3>Structure survives chunking</h3>
-          <p>A chunk records the headings above it, so what comes back still knows it lives
-             under <code>Kubernetes &gt; Network &gt; DNS</code>.</p>
+          <h3>An editor you would use anyway</h3>
+          <p>Spaces with subpages, a Notion-like editor, autosave, a trash, PDF export and
+             light and dark themes. If an AI changed a page while you were typing, you
+             choose between your text and theirs.</p>
         </article>
         <article class="card">
-          <h3>Visible provenance</h3>
-          <p>Every page an assistant touches is stamped with which one it was and when. The
-             name comes from the authenticated client, never from what the model says about
-             itself.</p>
+          <h3>History names the AI</h3>
+          <p>Every AI write is its own version, with a diff and a restore button. The name
+             comes from the authenticated client or token, never from what the model says
+             about itself.</p>
         </article>
         <article class="card">
           <h3>Appends, not rewrites</h3>
           <p>Adding one fact costs a paragraph rather than a regeneration of the whole
-             document, so the rest of the page stays exactly as you wrote it.</p>
+             document, so the rest of the page stays exactly as you wrote it. A full rewrite has to
+             name the version it read, so it cannot overwrite text the AI has not seen.</p>
         </article>
         <article class="card">
-          <h3>A dashboard with an opinion</h3>
-          <p>Ships with the stack on its own port. Past the page counts it lists the searches
-             that returned nothing, which assistant did what, and whether the last backup
-             actually worked.</p>
+          <h3>Statistics with an opinion</h3>
+          <p>Built into the wiki. Past the page counts it lists the searches that returned
+             nothing, which AI did what, and the state of the search index.</p>
         </article>
         <article class="card">
           <h3>Nothing to escape from</h3>
@@ -760,7 +761,7 @@ p code, td code, li code {
           <div class="use-did">
             <span class="tool">save_conversation</span>
             <span class="arrow">to</span>
-            <span class="path">conversations/2026/08/18-queue-backlog</span>
+            <span class="path">conversations/2026-08/queue-backlog</span>
           </div>
         </article>
 
@@ -770,7 +771,7 @@ p code, td code, li code {
           <div class="use-did">
             <span class="tool">capture_note</span>
             <span class="arrow">to</span>
-            <span class="path">inbox/2026-08-18-staging-certificate</span>
+            <span class="path">inbox/staging-certificate</span>
           </div>
         </article>
 
@@ -778,7 +779,7 @@ p code, td code, li code {
           <p class="use-said">What is missing from the wiki?</p>
           <div class="use-did">
             <span class="tool">get_wiki_stats</span>
-            <span class="arrow">returned counts per area, the stalest pages, and index health</span>
+            <span class="arrow">returned page counts, which AI did what, searches that found nothing and index state</span>
           </div>
         </article>
       </div>
@@ -788,14 +789,14 @@ p code, td code, li code {
       <p class="eyebrow">Mechanism</p>
       <h2>How it fits together</h2>
       <p class="note">
-        One MCP endpoint in front of Wiki.js. Reads consult both indexes. Writes land in
-        Wiki.js first and are re-indexed afterwards.
+        One process serves the wiki, the MCP endpoint, the indexer and the statistics. Reads
+        consult both indexes. Writes land in Postgres and are re-indexed within seconds.
       </p>
 
       <figure class="figure">
         <div class="figure-frame">
           <svg viewBox="0 0 788 300" role="img"
-               aria-label="Your AI client speaks MCP to athena-mcp. That server reads from and writes to Wiki.js. Saved pages go to athena-indexer, which chunks and embeds them into Postgres, and Postgres returns semantic hits to athena-mcp.">
+               aria-label="You and your AI clients reach the wiki process over HTTPS. The wiki asks tei to embed text and stores pages and vectors in Postgres, which returns pages and semantic hits.">
             <defs>
               <marker id="tip" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="5" markerHeight="5" orient="auto">
                 <path d="M0 0 L8 4 L0 8 Z" fill="var(--rule-firm)"></path>
@@ -805,53 +806,45 @@ p code, td code, li code {
               </marker>
             </defs>
 
-            <!-- Top row: client, mcp, wiki -->
+            <!-- Top row: clients, wiki, tei -->
             <rect class="d-node" x="0" y="26" width="176" height="56" rx="3"></rect>
-            <text class="d-name" x="88" y="50" text-anchor="middle">your AI client</text>
-            <text class="d-sub"  x="88" y="67" text-anchor="middle">Claude, ChatGPT, Cursor</text>
+            <text class="d-name" x="88" y="50" text-anchor="middle">you and your AI</text>
+            <text class="d-sub"  x="88" y="67" text-anchor="middle">browser, Claude, Cursor</text>
 
             <rect class="d-node-key" x="306" y="26" width="176" height="56" rx="3"></rect>
-            <text class="d-name" x="394" y="50" text-anchor="middle">athena-mcp</text>
-            <text class="d-sub"  x="394" y="67" text-anchor="middle">12 tools, OAuth 2.1</text>
+            <text class="d-name" x="394" y="50" text-anchor="middle">wiki</text>
+            <text class="d-sub"  x="394" y="67" text-anchor="middle">UI, MCP, search, stats</text>
 
             <rect class="d-node" x="612" y="26" width="176" height="56" rx="3"></rect>
-            <text class="d-name" x="700" y="50" text-anchor="middle">Wiki.js</text>
-            <text class="d-sub"  x="700" y="67" text-anchor="middle">source of truth</text>
+            <text class="d-name" x="700" y="50" text-anchor="middle">tei</text>
+            <text class="d-sub"  x="700" y="67" text-anchor="middle">embedding model</text>
 
-            <!-- Bottom row: vector store, indexer -->
+            <!-- Bottom row: postgres -->
             <rect class="d-node" x="306" y="196" width="176" height="56" rx="3"></rect>
-            <text class="d-name" x="394" y="220" text-anchor="middle">Postgres</text>
-            <text class="d-sub"  x="394" y="237" text-anchor="middle">pgvector, rebuildable</text>
+            <text class="d-name" x="394" y="220" text-anchor="middle">postgres</text>
+            <text class="d-sub"  x="394" y="237" text-anchor="middle">pages, history, pgvector</text>
 
-            <rect class="d-node" x="612" y="196" width="176" height="56" rx="3"></rect>
-            <text class="d-name" x="700" y="220" text-anchor="middle">athena-indexer</text>
-            <text class="d-sub"  x="700" y="237" text-anchor="middle">chunk, embed</text>
-
-            <!-- client -> mcp -->
+            <!-- clients -> wiki -->
             <path class="d-edge" d="M176 54 L298 54" marker-end="url(#tip)"></path>
-            <text class="d-tag" x="237" y="45" text-anchor="middle">MCP / HTTPS</text>
+            <text class="d-tag" x="237" y="45" text-anchor="middle">HTTPS</text>
 
-            <!-- mcp -> wiki -->
+            <!-- wiki -> tei -->
             <path class="d-edge-write" d="M482 54 L604 54" marker-end="url(#tipw)"></path>
-            <text class="d-tag-write" x="543" y="45" text-anchor="middle">read, write</text>
+            <text class="d-tag-write" x="543" y="45" text-anchor="middle">embed</text>
 
-            <!-- wiki -> indexer -->
-            <path class="d-edge-write" d="M700 82 L700 188" marker-end="url(#tipw)"></path>
-            <text class="d-tag-write" x="710" y="139">page saved</text>
+            <!-- wiki -> postgres -->
+            <path class="d-edge-write" d="M370 82 L370 188" marker-end="url(#tipw)"></path>
+            <text class="d-tag-write" x="360" y="139" text-anchor="end">write, index</text>
 
-            <!-- indexer -> vector store -->
-            <path class="d-edge-write" d="M612 224 L490 224" marker-end="url(#tipw)"></path>
-            <text class="d-tag-write" x="551" y="215" text-anchor="middle">embed</text>
-
-            <!-- vector store -> mcp -->
-            <path class="d-edge" d="M394 196 L394 90" marker-end="url(#tip)"></path>
-            <text class="d-tag" x="384" y="147" text-anchor="end">semantic hits</text>
+            <!-- postgres -> wiki -->
+            <path class="d-edge" d="M418 196 L418 90" marker-end="url(#tip)"></path>
+            <text class="d-tag" x="428" y="147">pages, semantic hits</text>
 
             <line x1="0" y1="276" x2="788" y2="276" stroke="var(--rule)"></line>
-            <text class="d-sub" x="0" y="294">Vectors sit beside the wiki data, so one backup covers everything.</text>
+            <text class="d-sub" x="0" y="294">Vectors sit beside the pages, so one pg_dump covers everything.</text>
           </svg>
         </div>
-        <figcaption>Your Wiki.js token and database credentials never leave the server.</figcaption>
+        <figcaption>Your password and database credentials never leave the server.</figcaption>
       </figure>
     </section>
 
@@ -870,33 +863,37 @@ p code, td code, li code {
           </thead>
           <tbody>
             <tr><td>search_knowledge</td><td>Keyword and semantic search, fused into one ranked list</td></tr>
+            <tr><td>list_spaces</td><td>The spaces in the wiki</td></tr>
+            <tr><td>list_pages</td><td>Pages in a space, with paths and timestamps</td></tr>
             <tr><td>get_page</td><td>Full Markdown of a page, which is the authoritative text</td></tr>
             <tr><td>get_page_structure</td><td>Heading outline without the body, for deciding where things belong</td></tr>
-            <tr><td>append_to_page</td><td>Add under a heading and leave the rest of the page alone</td></tr>
+            <tr><td>get_page_history</td><td>The versions of a page and who made each one</td></tr>
+            <tr><td>get_wiki_stats</td><td>Size, activity and searches that found nothing, so it can answer what is missing</td></tr>
+            <tr><td>create_space</td><td>Start a new space</td></tr>
             <tr><td>create_page</td><td>Start a new page</td></tr>
-            <tr><td>update_page</td><td>Replace a page body</td></tr>
+            <tr><td>edit_page</td><td>Replace one exact passage and leave the rest alone</td></tr>
+            <tr><td>append_to_page</td><td>Add under a heading and leave the rest of the page alone</td></tr>
+            <tr><td>update_page</td><td>Replace a page body. Needs the <code>rev</code> the AI read</td></tr>
             <tr><td>move_page</td><td>Move or rename</td></tr>
-            <tr><td>delete_page</td><td>Delete, and drop it from the index</td></tr>
-            <tr><td>save_conversation</td><td>File a conversation under <code>conversations/YYYY/MM/</code></td></tr>
-            <tr><td>capture_note</td><td>Quick note into <code>inbox/</code> to file later</td></tr>
-            <tr><td>list_pages</td><td>Everything, with paths and timestamps</td></tr>
-            <tr><td>get_wiki_stats</td><td>Size, shape and staleness, so it can answer what is missing</td></tr>
+            <tr><td>delete_page</td><td>Send a page and its subpages to the trash. Only you can empty it</td></tr>
+            <tr><td>restore_page_version</td><td>Bring back an earlier version</td></tr>
+            <tr><td>save_conversation</td><td>File a conversation in the Conversations space, by month</td></tr>
+            <tr><td>capture_note</td><td>Quick note into the Inbox space to file later</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
 
-    <section class="band section" id="dashboard">
-      <p class="eyebrow">Dashboard</p>
+    <section class="band section" id="statistics">
+      <p class="eyebrow">Statistics</p>
       <h2>What your wiki is missing</h2>
       <p class="note">
-        Ships with the stack on its own port. Server-rendered HTML, no client JavaScript,
-        no chart library. The list that earns its place is the last one: searches that
-        came back empty.
+        Part of the wiki, no separate service. The list that earns its place is the last
+        one: searches that came back empty.
       </p>
 
-      <div class="mock" role="img" aria-label="Dashboard preview showing page and word counts, tool calls, index health, which tools get used, and searches that returned nothing.">
+      <div class="mock" role="img" aria-label="Statistics preview showing page and word counts, tool calls, upload size, which tools get used, and searches that returned nothing.">
         <div class="mock-bar">
           <strong>ATHENA</strong>
           <span class="pills"><span>7d</span><span class="on">30d</span><span>90d</span></span>
@@ -906,7 +903,7 @@ p code, td code, li code {
             <div class="mock-tile"><div class="k">Pages</div><div class="v">284</div><div class="s">9 areas</div></div>
             <div class="mock-tile"><div class="k">Words</div><div class="v">153k</div><div class="s">published</div></div>
             <div class="mock-tile"><div class="k">Tool calls</div><div class="v">1.3k</div><div class="s">last 30 days</div></div>
-            <div class="mock-tile ok"><div class="k">Backup</div><div class="v">36 min</div><div class="s">46 MB, verified</div></div>
+            <div class="mock-tile ok"><div class="k">Uploads</div><div class="v">46 MB</div><div class="s">in Postgres</div></div>
           </div>
 
           <div class="mock-panels">
@@ -946,27 +943,31 @@ p code, td code, li code {
       <ol class="steps">
         <li>
           <div>
+            <h3>Fill in three values</h3>
+            <p>Copy <code>.env.example</code> to <code>.env</code> and set <code>PUBLIC_URL</code>,
+               <code>WIKI_PASSWORD</code> (16 characters or more) and <code>POSTGRES_PASSWORD</code>.</p>
+          </div>
+        </li>
+        <li>
+          <div>
             <h3>Bring the stack up</h3>
-            <p>Postgres, Wiki.js, the embedding model, and the Athena services.</p>
+            <p>Three containers: the wiki, the embedding model and Postgres. On first start
+               the model downloads a few hundred MB. Saving and keyword search work right away.</p>
           </div>
         </li>
         <li>
           <div>
-            <h3>Set up Wiki.js</h3>
-            <p>Run the setup wizard on port 3000. This is your wiki and Athena never replaces it.</p>
-          </div>
-        </li>
-        <li>
-          <div>
-            <h3>Create an API token</h3>
-            <p>Administration, then API. Copy the token into <code>.env</code> and restart.</p>
+            <h3>Log in and create a space</h3>
+            <p>Open <code>PUBLIC_URL</code>, log in with <code>WIKI_PASSWORD</code> and write
+               your first page.</p>
           </div>
         </li>
         <li>
           <div>
             <h3>Connect your assistant</h3>
-            <p>Add the MCP URL as a custom connector in Claude, or a bearer header in Cursor.
-               Claude registers itself and you approve once with a password.</p>
+            <p>The MCP URL is <code>PUBLIC_URL</code> plus <code>/mcp</code>. Add it as a custom
+               connector in Claude and click Allow once. For Cursor, create a named token under
+               Settings, AI access.</p>
           </div>
         </li>
       </ol>
@@ -975,17 +976,13 @@ p code, td code, li code {
 git clone https://github.com/jannismilz/athena.git
 cd athena
 cp .env.example .env
-<span class="cm"># fill in every CHANGE_ME, generate secrets with openssl rand -hex 32</span>
+<span class="cm"># set PUBLIC_URL, WIKI_PASSWORD and POSTGRES_PASSWORD</span>
 docker compose up -d</pre>
 
       <p class="note" style="margin-top:1.5rem">
-        A backup container runs hourly, verifies each dump, and pushes to any rclone
-        destination. One <code>pg_dump</code> is complete: Wiki.js keeps pages, users,
-        settings and uploaded files in Postgres, and the search vectors sit beside them.
-      </p>
-      <p class="note">
-        The dashboard comes up with everything else on port 8082, showing what your
-        assistant did and which searches your wiki could not answer.
+        Athena makes no backups by itself. Everything lives in one Postgres database, so one
+        <code>pg_dump</code> from cron is complete: pages, history, uploads and the search
+        index. Set that up before you put real content in.
       </p>
 
       <div class="actions" style="margin-top:1.75rem">
@@ -995,7 +992,7 @@ docker compose up -d</pre>
 
     <footer class="colophon">
       <span>Athena. Apache-2.0.</span>
-      <span>Built on <a href="https://js.wiki">Wiki.js</a> and <a href="https://github.com/pgvector/pgvector">pgvector</a>.</span>
+      <span>Built with <a href="https://bun.sh">Bun</a>, <a href="https://tiptap.dev">Tiptap</a> and <a href="https://github.com/pgvector/pgvector">pgvector</a>.</span>
       <span><a href="https://github.com/jannismilz/athena">github.com/jannismilz/athena</a></span>
     </footer>
 
