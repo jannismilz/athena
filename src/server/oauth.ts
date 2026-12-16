@@ -1,0 +1,661 @@
+/**
+ * OAuth 2.1 for AI clients such as Claude.ai: discovery, dynamic client
+ * registration, authorization code with PKCE, refresh token rotation and
+ * revocation. Everything lives in Postgres, so a restart keeps connections.
+ *
+ * Written here rather than taken from @hono/mcp: its router applies CORS to
+ * every route of the app, reads revocation requests as JSON instead of a form,
+ * and rate limits by a forgeable X-Forwarded-For entry. These few routes are
+ * easier to keep correct than to patch around.
+ *
+ * A client gets nothing until you approve it: /authorize needs your password
+ * session and a click on Allow.
+ */
+
+import { createHash, createHmac, randomUUID } from 'node:crypto'
+import type { Context } from 'hono'
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import type postgres from 'postgres'
+import { z } from 'zod'
+import { SESSION_COOKIE, secretsEqual } from './auth.ts'
+import type { Sql } from './db.ts'
+import { escapeHtml, htmlResponse, renderPage } from './html.ts'
+import { NotFoundError, OWNER } from './pages.ts'
+import type { Services } from './services.ts'
+import { hashSecret, randomSecret, touch } from './tokens.ts'
+
+/** The one scope: full access. Advertised because some clients insist on asking for one. */
+const SCOPE = 'wiki'
+const ACCESS_TTL_SECONDS = 60 * 60
+/** A refresh token lives this long unused. Each refresh starts the clock again. */
+const REFRESH_TTL_MS = 90 * 24 * 60 * 60_000
+const CODE_TTL_MS = 5 * 60_000
+/** How long the Allow button works after the page was shown. */
+const CONSENT_TTL_MS = 10 * 60_000
+/**
+ * Anyone can register a client, so unapproved ones are capped and expire.
+ * Approved clients are never evicted.
+ */
+const MAX_UNAPPROVED_CLIENTS = 20
+const UNAPPROVED_CLIENT_TTL = '1 day'
+
+const AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'] as const
+
+export type ClientMetadata = {
+  redirect_uris: string[]
+  client_name?: string
+  client_uri?: string
+  software_id?: string
+  token_endpoint_auth_method: (typeof AUTH_METHODS)[number]
+  /** Only for confidential clients. Never sent back. */
+  secret_hash?: string
+}
+
+export type ConnectedClient = {
+  id: string
+  /** The author name in the history. */
+  name: string
+  /** What the client calls itself. */
+  clientName: string | null
+  approvedAt: string
+  lastUsedAt: string | null
+}
+
+// ── Who is on the other end ───────────────────────────────────────────────
+
+const SIGNATURES: Array<{ name: string; needles: string[] }> = [
+  { name: 'Claude', needles: ['claude', 'anthropic'] },
+  { name: 'ChatGPT', needles: ['chatgpt', 'openai'] },
+  { name: 'Cursor', needles: ['cursor'] },
+  { name: 'VS Code', needles: ['vscode', 'visual studio code'] },
+  { name: 'Zed', needles: ['zed.dev'] },
+]
+
+/**
+ * The author name for a registered client: a known assistant by its usual
+ * name, else the name it registered with. Decided once at registration, shown
+ * on the approval page, and never taken from a tool argument.
+ */
+export function actorFromClient(metadata: Partial<ClientMetadata>): string {
+  const haystack = [
+    metadata.client_name,
+    metadata.client_uri,
+    metadata.software_id,
+    ...(metadata.redirect_uris ?? []),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+  for (const { name, needles } of SIGNATURES) {
+    if (needles.some(needle => haystack.includes(needle))) return name
+  }
+  const declared = metadata.client_name?.replace(/\s+/g, ' ').trim().slice(0, 60)
+  // The history must never show an AI as you.
+  if (!declared || declared.toLowerCase() === OWNER.name.toLowerCase()) return 'AI'
+  return declared
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+
+class OAuthFailure extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: 400 | 401 = 400,
+  ) {
+    super(message)
+  }
+}
+
+/** Token endpoint answers: JSON, never cached, errors in the RFC 6749 shape. */
+async function oauthJson(c: Context, run: () => Promise<unknown>): Promise<Response> {
+  c.header('cache-control', 'no-store')
+  c.header('pragma', 'no-cache')
+  try {
+    return c.json((await run()) ?? {})
+  } catch (error) {
+    if (!(error instanceof OAuthFailure)) throw error
+    if (error.status === 401) c.header('www-authenticate', 'Basic realm="athena"')
+    return c.json({ error: error.code, error_description: error.message }, error.status)
+  }
+}
+
+/** Token and revocation requests are forms by the RFCs; some clients send JSON. */
+async function readParams(c: Context): Promise<Record<string, string>> {
+  let raw: unknown
+  try {
+    raw = (c.req.header('content-type') ?? '').includes('application/json')
+      ? await c.req.json()
+      : await c.req.parseBody()
+  } catch {
+    throw new OAuthFailure('invalid_request', 'The request body could not be read.')
+  }
+  if (!raw || typeof raw !== 'object') return {}
+  return Object.fromEntries(
+    Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  )
+}
+
+function pkceChallenge(verifier: string): string {
+  return createHash('sha256').update(verifier).digest('base64url')
+}
+
+const LOOPBACK = ['localhost', '127.0.0.1', '[::1]']
+
+/**
+ * Redirect targets a client may register: https, a loopback address for
+ * desktop apps, or a private scheme like `cursor://`. Never script or file URLs.
+ */
+function acceptableRedirect(value: string): boolean {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  if (url.hash) return false
+  if (['javascript:', 'data:', 'vbscript:', 'file:', 'blob:'].includes(url.protocol)) return false
+  if (url.protocol === 'http:') return LOOPBACK.includes(url.hostname)
+  return true
+}
+
+/** Exact match, except that a loopback redirect may use any port (RFC 8252 7.3). */
+function redirectRegistered(requested: string, registered: string[]): boolean {
+  if (registered.includes(requested)) return true
+  let want: URL
+  try {
+    want = new URL(requested)
+  } catch {
+    return false
+  }
+  if (!LOOPBACK.includes(want.hostname)) return false
+  return registered.some(uri => {
+    const have = URL.canParse(uri) ? new URL(uri) : null
+    return (
+      have?.protocol === want.protocol &&
+      have.hostname === want.hostname &&
+      have.pathname === want.pathname &&
+      have.search === want.search
+    )
+  })
+}
+
+function withParams(target: string, params: Record<string, string | undefined>): string {
+  const url = new URL(target)
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) url.searchParams.set(key, value)
+  }
+  return url.href
+}
+
+type ClientRow = { id: string; name: string; metadata: ClientMetadata; approved_at: Date | null }
+
+async function getClient(sql: Sql, id: string): Promise<ClientRow | null> {
+  const [row] =
+    await sql`SELECT id, name, metadata, approved_at FROM oauth_clients WHERE id = ${id}`
+  return (row as ClientRow | undefined) ?? null
+}
+
+/**
+ * Client authentication at /token and /revoke: public clients name
+ * themselves, confidential ones also prove their secret, in the body or
+ * with HTTP Basic.
+ */
+async function authenticateClient(
+  sql: Sql,
+  c: Context,
+  params: Record<string, string>,
+): Promise<ClientRow> {
+  let id = params.client_id
+  let secret = params.client_secret
+  const basic = /^Basic\s+(.+)$/i.exec(c.req.header('authorization') ?? '')?.[1]
+  if (basic) {
+    const decoded = Buffer.from(basic, 'base64').toString('utf8')
+    const colon = decoded.indexOf(':')
+    try {
+      id = decodeURIComponent(decoded.slice(0, colon))
+      secret = decodeURIComponent(decoded.slice(colon + 1))
+    } catch {
+      throw new OAuthFailure('invalid_client', 'Malformed Basic credentials.', 401)
+    }
+  }
+  const client = id ? await getClient(sql, id) : null
+  if (!client) throw new OAuthFailure('invalid_client', 'Unknown client. Register again.', 401)
+  const expected = client.metadata.secret_hash
+  if (expected && !(secret && secretsEqual(hashSecret(secret), expected))) {
+    throw new OAuthFailure('invalid_client', 'Wrong client secret.', 401)
+  }
+  return client
+}
+
+/** A fresh access and refresh token pair. Each knows the other, so revoking one ends both. */
+async function issueTokens(
+  sql: Sql | postgres.TransactionSql,
+  clientId: string,
+  resource: string | null,
+) {
+  const access = randomSecret()
+  const refresh = randomSecret()
+  const accessHash = hashSecret(access)
+  const refreshHash = hashSecret(refresh)
+  const now = Date.now()
+  await sql`DELETE FROM oauth_tokens WHERE expires_at < now()`
+  await sql`
+    INSERT INTO oauth_tokens (hash, kind, client_id, data, expires_at) VALUES
+      (${accessHash}, 'access', ${clientId}, ${sql.json({ pair: refreshHash })},
+       ${new Date(now + ACCESS_TTL_SECONDS * 1000)}),
+      (${refreshHash}, 'refresh', ${clientId}, ${sql.json({ pair: accessHash, resource })},
+       ${new Date(now + REFRESH_TTL_MS)})
+  `
+  return {
+    access_token: access,
+    token_type: 'Bearer',
+    expires_in: ACCESS_TTL_SECONDS,
+    refresh_token: refresh,
+    scope: SCOPE,
+  }
+}
+
+// ── The consent step ──────────────────────────────────────────────────────
+
+/** A validated authorization request, carried through the approval page. */
+type Grant = {
+  clientId: string
+  redirectUri: string
+  codeChallenge: string
+  state?: string
+  resource: string | null
+  expires: number
+}
+
+/**
+ * The approval form's hidden value is signed with your session cookie, which
+ * no other site can read, so a forged form cannot approve a client.
+ */
+function signGrant(grant: Grant, session: string): string {
+  const payload = Buffer.from(JSON.stringify(grant)).toString('base64url')
+  const mac = createHmac('sha256', session).update(`oauth-consent.${payload}`).digest('base64url')
+  return `${payload}.${mac}`
+}
+
+function verifyGrant(value: string, session: string): Grant | null {
+  const [payload, mac] = value.split('.')
+  if (!payload || !mac) return null
+  const expected = createHmac('sha256', session)
+    .update(`oauth-consent.${payload}`)
+    .digest('base64url')
+  if (!secretsEqual(mac, expected)) return null
+  const grant = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Grant
+  return grant.expires > Date.now() ? grant : null
+}
+
+function errorPage(message: string, status = 400): Response {
+  return htmlResponse(
+    renderPage(
+      'Cannot connect',
+      `<h1>Cannot connect</h1><p class="error">${escapeHtml(message)}</p>`,
+    ),
+    status,
+  )
+}
+
+function consentPage(client: ClientRow, grant: Grant, signed: string): Response {
+  const target = new URL(grant.redirectUri)
+  const shownName = client.metadata.client_name?.trim() || client.name
+  return htmlResponse(
+    renderPage(
+      'Connect an AI',
+      `<h1>Connect an AI</h1>
+      <p>Allow <strong>${escapeHtml(shownName)}</strong> to read and write your wiki?</p>
+      <p>It returns to <code>${escapeHtml(target.origin + target.pathname)}</code>. Its changes
+      show as <strong>${escapeHtml(client.name)}</strong> in the history, and deleted pages go
+      to the trash. You can disconnect it in the settings.</p>
+      <form method="post" action="/authorize">
+        <input type="hidden" name="grant" value="${escapeHtml(signed)}">
+        <div class="row">
+          <button type="submit" name="decision" value="deny" class="secondary">Deny</button>
+          <button type="submit" name="decision" value="allow" autofocus>Allow</button>
+        </div>
+      </form>`,
+    ),
+  )
+}
+
+// ── Routes ────────────────────────────────────────────────────────────────
+
+const registrationSchema = z.object({
+  redirect_uris: z.array(z.string().max(2000)).min(1).max(10),
+  client_name: z.string().max(200).optional(),
+  client_uri: z.string().max(2000).optional(),
+  software_id: z.string().max(200).optional(),
+  // RFC 7591's default. Other values (private_key_jwt) are refused: we cannot check them.
+  token_endpoint_auth_method: z.enum(AUTH_METHODS).default('client_secret_basic'),
+  // grant_types, response_types and scope are not checked: the answer says
+  // what this server does, and clients go by that.
+})
+
+export function protectedResourceMetadataUrl(publicUrl: string): string {
+  return `${publicUrl}/.well-known/oauth-protected-resource/mcp`
+}
+
+export function oauthRoutes(services: Services): Hono {
+  const { sql, auth, config } = services
+  const issuer = config.PUBLIC_URL
+  const app = new Hono()
+
+  // Browser-based MCP clients call these from other origins. None of them
+  // uses cookies, so allowing any origin gives nothing away.
+  const anyOrigin = cors({ origin: '*', exposeHeaders: ['WWW-Authenticate'] })
+  const resourceMetadata = (c: Context) =>
+    c.json({
+      resource: `${issuer}/mcp`,
+      authorization_servers: [issuer],
+      scopes_supported: [SCOPE],
+      bearer_methods_supported: ['header'],
+      resource_name: 'Athena',
+    })
+  // RFC 9728 puts the resource path after the well-known name; some clients
+  // only try the bare one.
+  for (const path of [
+    '/.well-known/oauth-protected-resource/mcp',
+    '/.well-known/oauth-protected-resource',
+  ]) {
+    app.use(path, anyOrigin)
+    app.get(path, resourceMetadata)
+  }
+
+  app.use('/.well-known/oauth-authorization-server', anyOrigin)
+  app.get('/.well-known/oauth-authorization-server', c =>
+    c.json({
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      registration_endpoint: `${issuer}/register`,
+      revocation_endpoint: `${issuer}/revoke`,
+      scopes_supported: [SCOPE],
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: AUTH_METHODS,
+      revocation_endpoint_auth_methods_supported: AUTH_METHODS,
+      authorization_response_iss_parameter_supported: true,
+    }),
+  )
+
+  // Dynamic client registration (RFC 7591).
+  app.use('/register', anyOrigin)
+  app.post('/register', async c => {
+    c.header('cache-control', 'no-store')
+    const invalid = (message: string) =>
+      c.json({ error: 'invalid_client_metadata', error_description: message }, 400)
+    if (Number(c.req.header('content-length') ?? 0) > 16_384) return invalid('Too large.')
+    const parsed = registrationSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return invalid(z.prettifyError(parsed.error))
+    const input = parsed.data
+    const bad = input.redirect_uris.find(uri => !acceptableRedirect(uri))
+    if (bad) {
+      return c.json(
+        { error: 'invalid_redirect_uri', error_description: `Not an acceptable redirect: ${bad}` },
+        400,
+      )
+    }
+
+    const id = randomUUID()
+    const secret = input.token_endpoint_auth_method === 'none' ? undefined : randomSecret()
+    const metadata: ClientMetadata = {
+      redirect_uris: input.redirect_uris,
+      client_name: input.client_name,
+      client_uri: input.client_uri,
+      software_id: input.software_id,
+      token_endpoint_auth_method: input.token_endpoint_auth_method,
+      secret_hash: secret ? hashSecret(secret) : undefined,
+    }
+    await sql.begin(async tx => {
+      await tx`
+        DELETE FROM oauth_clients
+        WHERE approved_at IS NULL AND created_at < now() - ${UNAPPROVED_CLIENT_TTL}::interval
+      `
+      // Make room by dropping the oldest unapproved clients. Someone flooding
+      // registrations can at worst cost a pending login a retry.
+      await tx`
+        DELETE FROM oauth_clients WHERE id IN (
+          SELECT id FROM oauth_clients WHERE approved_at IS NULL
+          ORDER BY created_at DESC OFFSET ${MAX_UNAPPROVED_CLIENTS - 1}
+        )
+      `
+      await tx`
+        INSERT INTO oauth_clients (id, name, metadata)
+        VALUES (${id}, ${actorFromClient(metadata)}, ${tx.json(metadata as never)})
+      `
+    })
+    return c.json(
+      {
+        client_id: id,
+        client_id_issued_at: Math.floor(Date.now() / 1000),
+        ...(secret ? { client_secret: secret, client_secret_expires_at: 0 } : {}),
+        redirect_uris: input.redirect_uris,
+        client_name: input.client_name,
+        client_uri: input.client_uri,
+        software_id: input.software_id,
+        token_endpoint_auth_method: input.token_endpoint_auth_method,
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        scope: SCOPE,
+      },
+      201,
+    )
+  })
+
+  // The authorization request. Problems with the client or its redirect are
+  // shown here; anything else goes back to the client as an error redirect.
+  app.get('/authorize', async c => {
+    c.header('cache-control', 'no-store')
+    const q = c.req.query()
+    const client = q.client_id ? await getClient(sql, q.client_id) : null
+    if (!client) {
+      return errorPage('This AI client is not registered. Start the connection again from the AI.')
+    }
+    const registered = client.metadata.redirect_uris
+    const redirectUri =
+      q.redirect_uri ?? (registered.length === 1 ? registered[0] : undefined) ?? ''
+    if (!redirectRegistered(redirectUri, registered)) {
+      return errorPage('The AI client asked to return to an address it did not register.')
+    }
+
+    const fail = (error: string, description: string) =>
+      c.redirect(
+        withParams(redirectUri, {
+          error,
+          error_description: description,
+          state: q.state,
+          iss: issuer,
+        }),
+        302,
+      )
+    if (q.response_type !== 'code')
+      return fail('unsupported_response_type', 'Use response_type=code.')
+    if (!q.code_challenge || q.code_challenge_method !== 'S256') {
+      return fail('invalid_request', 'PKCE with code_challenge_method=S256 is required.')
+    }
+    // Every token is for this wiki's MCP endpoint; a resource elsewhere is a mistake.
+    const resource = q.resource ?? null
+    if (resource && (!URL.canParse(resource) || new URL(resource).origin !== issuer)) {
+      return fail('invalid_target', `This server only grants access to ${issuer}/mcp.`)
+    }
+
+    if (!auth.isLoggedIn(c)) {
+      const back = c.req.path + new URL(c.req.url).search
+      return c.redirect(`/login?next=${encodeURIComponent(back)}`, 302)
+    }
+    const grant: Grant = {
+      clientId: client.id,
+      redirectUri,
+      codeChallenge: q.code_challenge,
+      state: q.state,
+      resource,
+      expires: Date.now() + CONSENT_TTL_MS,
+    }
+    return consentPage(client, grant, signGrant(grant, getCookie(c, SESSION_COOKIE)!))
+  })
+
+  // Your click on Allow or Deny.
+  app.post('/authorize', async c => {
+    c.header('cache-control', 'no-store')
+    // These routes sit before the app's same-origin check, so do it here.
+    const origin = c.req.header('origin')
+    const site = c.req.header('sec-fetch-site')
+    if (origin ? origin !== issuer : site && site !== 'same-origin') {
+      return errorPage('Cross-origin request refused.', 403)
+    }
+    if (!auth.isLoggedIn(c)) return errorPage('Your login expired. Connect again from the AI.', 401)
+    const form = await c.req.parseBody()
+    const grant = verifyGrant(String(form.grant ?? ''), getCookie(c, SESSION_COOKIE)!)
+    if (!grant) return errorPage('This approval page expired. Connect again from the AI.')
+    const client = await getClient(sql, grant.clientId)
+    if (!client || !redirectRegistered(grant.redirectUri, client.metadata.redirect_uris)) {
+      return errorPage('This AI client is no longer registered. Connect again from the AI.')
+    }
+
+    // 303, so the browser follows with a GET instead of repeating the POST.
+    if (form.decision !== 'allow') {
+      return c.redirect(
+        withParams(grant.redirectUri, {
+          error: 'access_denied',
+          error_description: 'The owner declined.',
+          state: grant.state,
+          iss: issuer,
+        }),
+        303,
+      )
+    }
+    const code = randomSecret()
+    await sql.begin(async tx => {
+      await tx`UPDATE oauth_clients SET approved_at = coalesce(approved_at, now()) WHERE id = ${client.id}`
+      await tx`
+        INSERT INTO oauth_tokens (hash, kind, client_id, data, expires_at)
+        VALUES (${hashSecret(code)}, 'code', ${client.id},
+                ${tx.json({ redirectUri: grant.redirectUri, codeChallenge: grant.codeChallenge, resource: grant.resource })},
+                ${new Date(Date.now() + CODE_TTL_MS)})
+      `
+    })
+    return c.redirect(withParams(grant.redirectUri, { code, state: grant.state, iss: issuer }), 303)
+  })
+
+  app.use('/token', anyOrigin)
+  app.post('/token', c =>
+    oauthJson(c, async () => {
+      const params = await readParams(c)
+      const client = await authenticateClient(sql, c, params)
+
+      if (params.grant_type === 'authorization_code') {
+        // Deleted as it is read: a code works once, even under a race.
+        const [row] = await sql`
+          DELETE FROM oauth_tokens
+          WHERE hash = ${hashSecret(params.code ?? '')} AND kind = 'code' AND client_id = ${client.id}
+          RETURNING data, expires_at
+        `
+        if (!row || new Date(row.expires_at).getTime() < Date.now()) {
+          throw new OAuthFailure('invalid_grant', 'The authorization code is invalid or expired.')
+        }
+        const data = row.data as {
+          redirectUri: string
+          codeChallenge: string
+          resource: string | null
+        }
+        const verifier = params.code_verifier ?? ''
+        if (
+          !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) ||
+          pkceChallenge(verifier) !== data.codeChallenge
+        ) {
+          throw new OAuthFailure(
+            'invalid_grant',
+            'code_verifier does not match the code_challenge.',
+          )
+        }
+        if (params.redirect_uri && params.redirect_uri !== data.redirectUri) {
+          throw new OAuthFailure(
+            'invalid_grant',
+            'redirect_uri does not match the authorization request.',
+          )
+        }
+        return issueTokens(sql, client.id, data.resource)
+      }
+
+      if (params.grant_type === 'refresh_token') {
+        // Rotation: the presented refresh token and its access token end here.
+        return sql.begin(async tx => {
+          const [row] = await tx`
+            DELETE FROM oauth_tokens
+            WHERE hash = ${hashSecret(params.refresh_token ?? '')} AND kind = 'refresh'
+              AND client_id = ${client.id} AND expires_at > now()
+            RETURNING data
+          `
+          if (!row)
+            throw new OAuthFailure('invalid_grant', 'The refresh token is invalid or expired.')
+          const data = row.data as { pair: string; resource: string | null }
+          await tx`DELETE FROM oauth_tokens WHERE hash = ${data.pair}`
+          return issueTokens(tx, client.id, data.resource)
+        })
+      }
+
+      throw new OAuthFailure('unsupported_grant_type', 'Use authorization_code or refresh_token.')
+    }),
+  )
+
+  // RFC 7009: always 200, also for tokens that are unknown or already gone.
+  app.use('/revoke', anyOrigin)
+  app.post('/revoke', c =>
+    oauthJson(c, async () => {
+      const params = await readParams(c)
+      const client = await authenticateClient(sql, c, params)
+      const [row] = await sql`
+        DELETE FROM oauth_tokens
+        WHERE hash = ${hashSecret(params.token ?? '')} AND client_id = ${client.id}
+          AND kind IN ('access', 'refresh')
+        RETURNING data
+      `
+      const pair = (row?.data as { pair?: string } | undefined)?.pair
+      if (pair) await sql`DELETE FROM oauth_tokens WHERE hash = ${pair}`
+      return {}
+    }),
+  )
+
+  return app
+}
+
+// ── Used by /mcp and the settings ─────────────────────────────────────────
+
+/** The author name for a valid access token, else null. */
+export async function verifyAccessToken(sql: Sql, token: string): Promise<string | null> {
+  const [row] = await sql`
+    SELECT c.id, c.name, c.last_used_at
+    FROM oauth_tokens t JOIN oauth_clients c ON c.id = t.client_id
+    WHERE t.hash = ${hashSecret(token)} AND t.kind = 'access' AND t.expires_at > now()
+      AND c.approved_at IS NOT NULL
+  `
+  if (!row) return null
+  await touch(sql, 'oauth_clients', row.id, row.last_used_at)
+  return String(row.name)
+}
+
+export async function listClients(sql: Sql): Promise<ConnectedClient[]> {
+  const rows = await sql`
+    SELECT id, name, metadata, approved_at, last_used_at FROM oauth_clients
+    WHERE approved_at IS NOT NULL ORDER BY approved_at
+  `
+  return rows.map(row => ({
+    id: String(row.id),
+    name: String(row.name),
+    clientName: (row.metadata as ClientMetadata).client_name ?? null,
+    approvedAt: new Date(row.approved_at).toISOString(),
+    lastUsedAt: row.last_used_at ? new Date(row.last_used_at).toISOString() : null,
+  }))
+}
+
+/** Disconnect a client. Its tokens go with it; to come back it must register and be approved again. */
+export async function deleteClient(sql: Sql, id: string): Promise<void> {
+  const deleted = await sql`DELETE FROM oauth_clients WHERE id = ${id} RETURNING id`
+  if (!deleted.length) throw new NotFoundError(`No AI client with id ${id}.`)
+}

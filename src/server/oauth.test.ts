@@ -1,0 +1,427 @@
+/**
+ * The OAuth flow as Claude.ai runs it, against the real Hono app: discovery,
+ * registration, your approval, tokens, MCP calls, refresh and revocation.
+ */
+
+import { describe, expect, test } from 'bun:test'
+import { createHash, randomBytes } from 'node:crypto'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { buildApp } from './app.ts'
+import { Auth, SESSION_COOKIE } from './auth.ts'
+import { loadConfig } from './config.ts'
+import { actorFromClient } from './oauth.ts'
+import { PageService } from './pages.ts'
+import type { Services } from './services.ts'
+import { testDatabase } from './testing.ts'
+
+const sql = await testDatabase()
+const config = loadConfig({
+  PUBLIC_URL: 'https://wiki.example.com',
+  WIKI_PASSWORD: 'correct horse battery staple',
+  DATABASE_URL: 'postgres://unused',
+  EMBEDDINGS_URL: 'http://127.0.0.1:9',
+})
+const auth = await Auth.create(sql, {
+  password: config.WIKI_PASSWORD,
+  publicUrl: config.PUBLIC_URL,
+  trustProxy: 0,
+})
+const pages = new PageService(sql, { normalize: text => text })
+const services: Services = { config, sql, pages, auth }
+const app = buildApp(services, { distDir: '/nonexistent' })
+
+const ORIGIN = config.PUBLIC_URL
+const CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
+const cookie = `${SESSION_COOKIE}=${auth.mintSession()}`
+const browser = { cookie, origin: ORIGIN }
+
+/** The fields these tests read from OAuth answers. */
+type OAuthJson = {
+  client_id: string
+  client_secret?: string
+  access_token: string
+  refresh_token: string
+  error?: string
+}
+
+function pkce() {
+  const verifier = randomBytes(32).toString('base64url')
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
+}
+
+async function register(metadata: Record<string, unknown> = {}) {
+  const response = await app.request('/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      client_name: 'Claude',
+      redirect_uris: [CALLBACK],
+      token_endpoint_auth_method: 'none',
+      ...metadata,
+    }),
+  })
+  return { status: response.status, body: (await response.json()) as OAuthJson }
+}
+
+function authorizeUrl(clientId: string, challenge: string, extra: Record<string, string> = {}) {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: CALLBACK,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state: 'xyz',
+    resource: `${ORIGIN}/mcp`,
+    ...extra,
+  })
+  return `/authorize?${params}`
+}
+
+/** The hidden value on the approval page. */
+async function consentGrant(url: string): Promise<string> {
+  const page = await app.request(url, { headers: { cookie } })
+  expect(page.status).toBe(200)
+  const html = await page.text()
+  return /name="grant" value="([^"]+)"/.exec(html)![1]!
+}
+
+async function decide(grant: string, decision: 'allow' | 'deny', headers = browser) {
+  return app.request('/authorize', {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant, decision }).toString(),
+  })
+}
+
+async function token(params: Record<string, string>, headers: Record<string, string> = {}) {
+  const response = await app.request('/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+    body: new URLSearchParams(params).toString(),
+  })
+  return { status: response.status, body: (await response.json()) as OAuthJson }
+}
+
+/** Register, approve and exchange the code, as Claude.ai does. */
+async function connectClaude(metadata: Record<string, unknown> = {}) {
+  const { body: client } = await register(metadata)
+  const { verifier, challenge } = pkce()
+  const approved = await decide(
+    await consentGrant(authorizeUrl(client.client_id, challenge)),
+    'allow',
+  )
+  const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
+  const tokens = await token({
+    grant_type: 'authorization_code',
+    code,
+    code_verifier: verifier,
+    client_id: client.client_id,
+    redirect_uri: CALLBACK,
+  })
+  return { client, tokens: tokens.body }
+}
+
+async function mcpStatus(accessToken: string): Promise<number> {
+  const response = await app.request('/mcp', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  })
+  return response.status
+}
+
+async function mcpClient(accessToken: string): Promise<Client> {
+  const client = new Client({ name: 'claude-test', version: '1.0.0' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${accessToken}` } },
+      fetch: (url, init) => Promise.resolve(app.request(String(url), init)),
+    }),
+  )
+  return client
+}
+
+describe('discovery', () => {
+  test('an unauthenticated MCP request points to the resource metadata', async () => {
+    const response = await app.request('/mcp', { method: 'POST' })
+    expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe(
+      `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`,
+    )
+  })
+
+  test('resource and authorization server metadata', async () => {
+    const resource = await (await app.request('/.well-known/oauth-protected-resource/mcp')).json()
+    expect(resource).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] })
+    const server = await (await app.request('/.well-known/oauth-authorization-server')).json()
+    expect(server).toMatchObject({
+      issuer: ORIGIN,
+      authorization_endpoint: `${ORIGIN}/authorize`,
+      token_endpoint: `${ORIGIN}/token`,
+      registration_endpoint: `${ORIGIN}/register`,
+      revocation_endpoint: `${ORIGIN}/revoke`,
+      code_challenge_methods_supported: ['S256'],
+    })
+  })
+
+  test('browser-based clients may call across origins', async () => {
+    for (const path of ['/mcp', '/token', '/register']) {
+      const response = await app.request(path, {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://inspector.example',
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'authorization, content-type',
+        },
+      })
+      expect(response.status).toBe(204)
+      expect(response.headers.get('access-control-allow-origin')).toBe('*')
+    }
+  })
+})
+
+describe('the authorization flow', () => {
+  test('register, approve, use, refresh, revoke', async () => {
+    const registered = await register()
+    expect(registered.status).toBe(201)
+    const clientId = registered.body.client_id as string
+    expect(registered.body.client_secret).toBeUndefined()
+
+    // Without your session, /authorize sends the browser to the login and back.
+    const { verifier, challenge } = pkce()
+    const url = authorizeUrl(clientId, challenge)
+    const anonymous = await app.request(url)
+    expect(anonymous.status).toBe(302)
+    const login = new URL(anonymous.headers.get('location')!, ORIGIN)
+    expect(login.pathname).toBe('/login')
+    expect(login.searchParams.get('next')).toBe(url)
+
+    // With it, you see what is asking and click Allow.
+    const page = await app.request(url, { headers: { cookie } })
+    const html = await page.text()
+    expect(html).toContain('Allow <strong>Claude</strong> to read and write your wiki?')
+    expect(html).toContain('https://claude.ai/api/mcp/auth_callback')
+    const grant = /name="grant" value="([^"]+)"/.exec(html)![1]!
+    const approved = await decide(grant, 'allow')
+    expect(approved.status).toBe(303)
+    const callback = new URL(approved.headers.get('location')!)
+    expect(callback.origin + callback.pathname).toBe(CALLBACK)
+    expect(callback.searchParams.get('state')).toBe('xyz')
+    expect(callback.searchParams.get('iss')).toBe(ORIGIN)
+    const code = callback.searchParams.get('code')!
+
+    // The code needs the PKCE verifier and works once.
+    const exchange = {
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      client_id: clientId,
+      redirect_uri: CALLBACK,
+    }
+    const first = await token(exchange)
+    expect(first.status).toBe(200)
+    expect(first.body).toMatchObject({ token_type: 'Bearer', expires_in: 3600 })
+    expect((await token(exchange)).body.error).toBe('invalid_grant')
+
+    // The access token works at /mcp, and the history names Claude.
+    const claude = await mcpClient(first.body.access_token)
+    await claude.callTool({ name: 'create_space', arguments: { name: 'Notes' } })
+    await claude.callTool({
+      name: 'create_page',
+      arguments: { parent: 'notes', title: 'Hello', content: 'Hi.' },
+    })
+    const found = await pages.resolve('notes/hello')
+    const versions = await pages.listVersions(found?.kind === 'page' ? found.page.id : 0)
+    expect(versions.map(v => [v.author, v.authorKind])).toEqual([['Claude', 'ai']])
+
+    // Refresh rotates: the new pair works, the old pair is dead.
+    const refreshed = await token({
+      grant_type: 'refresh_token',
+      refresh_token: first.body.refresh_token,
+      client_id: clientId,
+    })
+    expect(refreshed.status).toBe(200)
+    expect(refreshed.body.refresh_token).not.toBe(first.body.refresh_token)
+    expect(await mcpStatus(refreshed.body.access_token)).toBe(200)
+    expect(await mcpStatus(first.body.access_token)).toBe(401)
+    const replay = await token({
+      grant_type: 'refresh_token',
+      refresh_token: first.body.refresh_token,
+      client_id: clientId,
+    })
+    expect(replay.body.error).toBe('invalid_grant')
+
+    // Revoking the refresh token ends its access token too.
+    const revoked = await app.request('/revoke', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        token: refreshed.body.refresh_token,
+        client_id: clientId,
+      }).toString(),
+    })
+    expect(revoked.status).toBe(200)
+    expect(await mcpStatus(refreshed.body.access_token)).toBe(401)
+    expect(
+      (
+        await token({
+          grant_type: 'refresh_token',
+          refresh_token: refreshed.body.refresh_token,
+          client_id: clientId,
+        })
+      ).body.error,
+    ).toBe('invalid_grant')
+  })
+
+  test('a wrong PKCE verifier gets no token', async () => {
+    const { body: client } = await register()
+    const { challenge } = pkce()
+    const approved = await decide(
+      await consentGrant(authorizeUrl(client.client_id, challenge)),
+      'allow',
+    )
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
+    const result = await token({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: pkce().verifier,
+      client_id: client.client_id,
+    })
+    expect(result.status).toBe(400)
+    expect(result.body.error).toBe('invalid_grant')
+  })
+
+  test('Deny sends the client away without a code', async () => {
+    const { body: client } = await register()
+    const denied = await decide(
+      await consentGrant(authorizeUrl(client.client_id, pkce().challenge)),
+      'deny',
+    )
+    const location = new URL(denied.headers.get('location')!)
+    expect(location.searchParams.get('error')).toBe('access_denied')
+    expect(location.searchParams.get('code')).toBeNull()
+    const [row] = await sql`SELECT approved_at FROM oauth_clients WHERE id = ${client.client_id}`
+    expect(row!.approved_at).toBeNull()
+  })
+
+  test('the approval cannot be forged or posted from another site', async () => {
+    const { body: client } = await register()
+    const grant = await consentGrant(authorizeUrl(client.client_id, pkce().challenge))
+    const crossSite = await decide(grant, 'allow', { cookie, origin: 'https://evil.example' })
+    expect(crossSite.status).toBe(403)
+    // Signed with another session: a page an attacker fetched with their own login.
+    const otherSession = { cookie: `${SESSION_COOKIE}=${auth.mintSession()}`, origin: ORIGIN }
+    expect((await decide(grant, 'allow', otherSession)).status).toBe(400)
+    const tampered = `${grant.slice(0, -2)}xx`
+    expect((await decide(tampered, 'allow')).status).toBe(400)
+    const noSession = await decide(grant, 'allow', { cookie: '', origin: ORIGIN })
+    expect(noSession.status).toBe(401)
+  })
+
+  test('an unregistered redirect is refused on the page, not followed', async () => {
+    const { body: client } = await register()
+    const response = await app.request(
+      authorizeUrl(client.client_id, pkce().challenge, { redirect_uri: 'https://evil.example/cb' }),
+      { headers: { cookie } },
+    )
+    expect(response.status).toBe(400)
+    expect(response.headers.get('location')).toBeNull()
+  })
+
+  test('a request without PKCE goes back to the client as an error', async () => {
+    const { body: client } = await register()
+    const response = await app.request(
+      authorizeUrl(client.client_id, '', { code_challenge_method: 'plain' }),
+      { headers: { cookie } },
+    )
+    expect(response.status).toBe(302)
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe(
+      'invalid_request',
+    )
+  })
+
+  test('a confidential client authenticates with its secret', async () => {
+    const { client, tokens } = await connectClaude({
+      token_endpoint_auth_method: 'client_secret_basic',
+    })
+    expect(client.client_secret).toBeString()
+    expect(tokens.error).toBe('invalid_client')
+
+    const { verifier, challenge } = pkce()
+    const approved = await decide(
+      await consentGrant(authorizeUrl(client.client_id, challenge)),
+      'allow',
+    )
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
+    const basic = Buffer.from(`${client.client_id}:${client.client_secret}`).toString('base64')
+    const result = await token(
+      { grant_type: 'authorization_code', code, code_verifier: verifier },
+      { authorization: `Basic ${basic}` },
+    )
+    expect(result.status).toBe(200)
+  })
+})
+
+describe('registration', () => {
+  test('script and plain-http redirects are refused', async () => {
+    expect((await register({ redirect_uris: ['javascript:alert(1)'] })).status).toBe(400)
+    expect((await register({ redirect_uris: ['http://example.com/cb'] })).status).toBe(400)
+    expect((await register({ redirect_uris: ['http://127.0.0.1:3334/cb'] })).status).toBe(201)
+    expect((await register({ redirect_uris: [] })).status).toBe(400)
+  })
+
+  test('unapproved clients are capped, approved ones stay', async () => {
+    const { client: kept } = await connectClaude()
+    for (let i = 0; i < 30; i++) await register({ client_name: `Spam ${i}` })
+    const [counts] = await sql`
+      SELECT count(*) FILTER (WHERE approved_at IS NULL)::int AS unapproved,
+             count(*) FILTER (WHERE id = ${kept.client_id})::int AS kept
+      FROM oauth_clients
+    `
+    expect(counts).toEqual({ unapproved: 20, kept: 1 })
+  })
+
+  test('the author name comes from the client, never as you', () => {
+    expect(actorFromClient({ client_name: 'claude.ai', redirect_uris: [CALLBACK] })).toBe('Claude')
+    expect(actorFromClient({ redirect_uris: ['cursor://anysphere.cursor-retrieval/oauth'] })).toBe(
+      'Cursor',
+    )
+    expect(actorFromClient({ client_name: 'My Agent', redirect_uris: ['https://a.example'] })).toBe(
+      'My Agent',
+    )
+    expect(actorFromClient({ client_name: 'you', redirect_uris: ['https://a.example'] })).toBe('AI')
+  })
+})
+
+describe('connected clients', () => {
+  test('are listed with last use, and disconnecting revokes their tokens', async () => {
+    const { client, tokens } = await connectClaude({ client_name: 'Research Bot' })
+    expect(await mcpStatus(tokens.access_token)).toBe(200)
+
+    const list = (await (
+      await app.request('/api/ai/clients', { headers: browser })
+    ).json()) as Array<Record<string, unknown>>
+    const entry = list.find(c => c.id === client.client_id)
+    // It returns to claude.ai, so it writes as Claude whatever it calls itself.
+    expect(entry).toMatchObject({ name: 'Claude', clientName: 'Research Bot' })
+    expect(entry!.lastUsedAt).toBeString()
+
+    const removed = await app.request(`/api/ai/clients/${client.client_id}`, {
+      method: 'DELETE',
+      headers: browser,
+    })
+    expect(removed.status).toBe(204)
+    expect(await mcpStatus(tokens.access_token)).toBe(401)
+    const refresh = await token({
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token,
+      client_id: client.client_id,
+    })
+    expect(refresh.body.error).toBe('invalid_client')
+  })
+})

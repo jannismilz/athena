@@ -157,6 +157,13 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
       CREATE INDEX login_failures_ts_idx ON login_failures (ts DESC);
     `,
   },
+  {
+    name: '002_ai_access',
+    sql: `
+      -- Shown in the settings next to each connected AI.
+      ALTER TABLE oauth_clients ADD COLUMN last_used_at timestamptz;
+    `,
+  },
 ]
 
 /** Arbitrary but fixed: identifies Athena's migration lock within Postgres. */
