@@ -40,7 +40,9 @@ test('the app and the API need a login', async () => {
 
   const loggedIn = await app.request('/p/work/dns', { headers: { cookie } })
   expect(loggedIn.status).toBe(200)
-  expect(loggedIn.headers.get('content-security-policy')).toContain("script-src 'self'")
+  const csp = loggedIn.headers.get('content-security-policy') ?? ''
+  expect(csp).toContain("script-src 'self'")
+  expect(csp).toContain("img-src 'self' data: blob:;")
 })
 
 test('the theme script loads before login, as JavaScript', async () => {

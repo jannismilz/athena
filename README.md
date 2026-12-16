@@ -301,6 +301,9 @@ with the dump; if you skip it, the indexer rebuilds it.
   bytes, display inline. Everything else, SVG included, downloads.
 - Raw HTML in pages shows as source and never runs. The app sends a strict
   Content Security Policy.
+- Pages show only uploaded images. An image from another server would let a
+  page an AI wrote send data elsewhere the moment you open it, so the browser
+  does not load it. Upload the image instead.
 
 ## Development
 

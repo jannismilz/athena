@@ -23,7 +23,9 @@ import { statsRoutes } from './stats.ts'
 
 const APP_CSP = [
   "default-src 'self'",
-  "img-src 'self' data: blob: https:",
+  // No external images: a page an AI wrote could otherwise make your browser send
+  // what it read to another server, in the image address, as soon as you open it.
+  "img-src 'self' data: blob:",
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self'",
   "connect-src 'self'",
