@@ -1,0 +1,154 @@
+/**
+ * The JSON API, typed with the server's own types. Every call sends the session cookie;
+ * a 401 sends the browser to the login and comes back to the same address afterwards.
+ */
+
+import type { ConnectedClient } from '../server/oauth.ts'
+import type {
+  Page,
+  PageSummary,
+  Resolved,
+  Space,
+  TrashItem,
+  Version,
+  VersionSummary,
+} from '../server/pages.ts'
+import type { SearchHit } from '../server/search.ts'
+import type { Stats } from '../server/stats.ts'
+import type { NamedToken } from '../server/tokens.ts'
+
+export type {
+  ConnectedClient,
+  NamedToken,
+  Page,
+  PageSummary,
+  Resolved,
+  SearchHit,
+  Space,
+  Stats,
+  TrashItem,
+  Version,
+  VersionSummary,
+}
+
+/** An answer the server gave with an error status. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(message)
+  }
+}
+
+/** The request never reached the server, or no answer came back. */
+export class OfflineError extends Error {}
+
+export function loginUrl(): string {
+  return `/login?next=${encodeURIComponent(location.pathname + location.search)}`
+}
+
+export async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options: { keepalive?: boolean; signal?: AbortSignal } = {},
+): Promise<T> {
+  const init: RequestInit = {
+    method,
+    credentials: 'same-origin',
+    keepalive: options.keepalive,
+    signal: options.signal,
+  }
+  if (body instanceof FormData) init.body = body
+  else if (body !== undefined) {
+    init.body = JSON.stringify(body)
+    init.headers = { 'content-type': 'application/json' }
+  }
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, init)
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new OfflineError('Athena cannot be reached right now.')
+  }
+  if (response.status === 401) {
+    location.assign(loginUrl())
+    throw new ApiError(401, 'Not logged in.', {})
+  }
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>
+  if (!response.ok) {
+    const message =
+      typeof data.error === 'string' ? data.error : `The server answered ${response.status}.`
+    throw new ApiError(response.status, message, data)
+  }
+  return data as T
+}
+
+const get = <T>(path: string, signal?: AbortSignal) =>
+  request<T>('GET', path, undefined, { signal })
+
+export type UploadedFile = { id: string; name: string; mime: string; size: number; url: string }
+
+export const api = {
+  spaces: () => get<Space[]>('/spaces'),
+  createSpace: (name: string) => request<Space>('POST', '/spaces', { name }),
+  updateSpace: (id: number, change: { name?: string; position?: number }) =>
+    request<Space>('PATCH', `/spaces/${id}`, change),
+  deleteSpace: (id: number) => request<unknown>('DELETE', `/spaces/${id}`),
+  pages: (spaceId: number) => get<PageSummary[]>(`/spaces/${spaceId}/pages`),
+
+  resolve: (path: string, signal?: AbortSignal) =>
+    get<Resolved>(`/resolve?path=${encodeURIComponent(path)}`, signal),
+  page: (id: number) => get<Page>(`/pages/${id}`),
+  createPage: (input: {
+    spaceId?: number
+    parentId?: number | null
+    title: string
+    markdown?: string
+    position?: number
+  }) => request<Page>('POST', '/pages', input),
+  savePage: (
+    id: number,
+    change: { title?: string; markdown?: string; baseRev: number; updateSlug?: boolean },
+    options: { keepalive?: boolean } = {},
+  ) => request<Page>('PUT', `/pages/${id}`, change, options),
+  movePage: (
+    id: number,
+    target: { spaceId?: number; parentId: number | null; position?: number },
+  ) => request<Page>('POST', `/pages/${id}/move`, target),
+  trashPage: (id: number) => request<{ trashed: number }>('DELETE', `/pages/${id}`),
+
+  versions: (pageId: number) => get<VersionSummary[]>(`/pages/${pageId}/versions`),
+  version: (id: number) => get<Version>(`/versions/${id}`),
+  restoreVersion: (pageId: number, versionId: number) =>
+    request<Page>('POST', `/pages/${pageId}/versions/${versionId}/restore`),
+
+  trash: () => get<TrashItem[]>('/trash'),
+  restoreTrash: (id: number) => request<Page>('POST', `/trash/${id}/restore`),
+  purgeTrash: (id: number) => request<unknown>('DELETE', `/trash/${id}`),
+  emptyTrash: () => request<{ deleted: number }>('DELETE', '/trash'),
+
+  upload: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<UploadedFile>('POST', '/files', form)
+  },
+
+  tokens: () => get<NamedToken[]>('/ai/tokens'),
+  createToken: (name: string) =>
+    request<NamedToken & { token: string }>('POST', '/ai/tokens', { name }),
+  deleteToken: (id: number) => request<unknown>('DELETE', `/ai/tokens/${id}`),
+  clients: () => get<ConnectedClient[]>('/ai/clients'),
+  deleteClient: (id: string) => request<unknown>('DELETE', `/ai/clients/${encodeURIComponent(id)}`),
+
+  stats: (days = 30) => get<Stats>(`/stats?days=${days}`),
+
+  search: (q: string, signal?: AbortSignal) =>
+    get<SearchHit[]>(`/search?q=${encodeURIComponent(q)}&limit=20`, signal),
+}
+
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
