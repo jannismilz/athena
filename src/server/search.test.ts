@@ -1,0 +1,178 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { loadConfig } from './config.ts'
+import { embeddingsFor } from './embeddings.ts'
+import { startFakeEmbeddings } from './fake-embeddings.ts'
+import { indexPending, syncModel } from './indexer.ts'
+import { type Actor, OWNER, PageService, type Space } from './pages.ts'
+import { indexStatus, searchPages, searchRoutes } from './search.ts'
+import type { Services } from './services.ts'
+import { testDatabase } from './testing.ts'
+
+const CLAUDE: Actor = { name: 'Claude', kind: 'ai' }
+
+const sql = await testDatabase()
+const pages = new PageService(sql, { normalize: s => s })
+const fake = startFakeEmbeddings()
+const services = {
+  config: loadConfig({
+    PUBLIC_URL: 'http://localhost:3000',
+    WIKI_PASSWORD: 'correct horse battery staple',
+    DATABASE_URL: 'postgres://unused',
+    EMBEDDINGS_URL: fake.url,
+  }),
+  sql,
+  pages,
+  auth: undefined as never,
+} satisfies Services
+const embeddings = embeddingsFor(services.config)
+const index = () => indexPending(sql, embeddings)
+const search = (query: string, limit = 10) => searchPages(services, query, limit)
+
+let space: Space
+let garage: number
+let clinic: number
+let kubernetes: number
+
+afterAll(() => fake.stop())
+beforeAll(async () => {
+  await syncModel(sql, embeddings.model)
+  space = await pages.createSpace('Home')
+  const parent = await pages.createPage({ spaceId: space.id, title: 'Places' }, CLAUDE)
+  garage = (
+    await pages.createPage(
+      {
+        parentId: parent.id,
+        title: 'Garage',
+        markdown: 'Tools and shelves.\n## Parking\nThe car stays here in winter.',
+      },
+      CLAUDE,
+    )
+  ).id
+  clinic = (
+    await pages.createPage(
+      {
+        spaceId: space.id,
+        title: 'Clinic',
+        markdown: 'The doctor sees patients on Monday. Bring the insurance card.',
+      },
+      CLAUDE,
+    )
+  ).id
+  kubernetes = (
+    await pages.createPage(
+      {
+        spaceId: space.id,
+        title: 'Kubernetes',
+        markdown: 'Cluster notes. The car park app runs in the default namespace.',
+      },
+      CLAUDE,
+    )
+  ).id
+  await index()
+})
+beforeEach(() => {
+  fake.failing = false
+})
+
+describe('searchPages', () => {
+  test('finds by keyword, with a path and a snippet', async () => {
+    const { hits, keywordHits } = await search('insurance')
+    expect(keywordHits).toBe(1)
+    expect(hits[0]).toMatchObject({ pageId: clinic, path: 'home/clinic', match: 'both' })
+    expect(hits[0]!.snippet).toContain('insurance card')
+  })
+
+  test('finds a word from its beginning', async () => {
+    const { hits } = await search('kuber')
+    expect(hits[0]).toMatchObject({ pageId: kubernetes, match: 'both' })
+  })
+
+  test('finds by meaning without a shared word', async () => {
+    const { hits, keywordHits, bestSimilarity } = await search('automobile')
+    expect(keywordHits).toBe(0)
+    expect(bestSimilarity).toBeGreaterThan(0)
+    expect(hits[0]).toMatchObject({
+      pageId: garage,
+      path: 'home/places/garage',
+      match: 'semantic',
+      headings: ['Parking'],
+      snippet: 'The car stays here in winter.',
+    })
+  })
+
+  test('a page found both ways ranks above one found one way', async () => {
+    // Both pages mention the car; only the garage page says "winter".
+    const { hits } = await search('car winter')
+    expect(hits[0]).toMatchObject({ pageId: garage, match: 'both' })
+    const scores = hits.map(h => h.score)
+    expect(scores).toEqual(scores.toSorted((a, b) => b - a))
+  })
+
+  test('works with keywords alone while the embedding service is down', async () => {
+    fake.failing = true
+    const result = await search('insurance')
+    expect(result.bestSimilarity).toBeNull()
+    expect(result.hits.map(h => [h.pageId, h.match])).toEqual([[clinic, 'keyword']])
+    expect(await search('automobile')).toEqual({ hits: [], keywordHits: 0, bestSimilarity: null })
+  })
+
+  test('leaves trashed pages out and brings them back on restore', async () => {
+    const page = await pages.createPage(
+      { spaceId: space.id, title: 'Bin', markdown: 'A feline sleeps here.' },
+      CLAUDE,
+    )
+    await index()
+    expect((await search('kitten')).hits.map(h => h.pageId)).toContain(page.id)
+    await pages.trashPage(page.id)
+    expect((await search('feline')).hits.map(h => h.pageId)).not.toContain(page.id)
+    expect((await search('kitten')).hits.map(h => h.pageId)).not.toContain(page.id)
+    await pages.restorePage(page.id)
+    expect((await search('kitten')).hits.map(h => h.pageId)).toContain(page.id)
+  })
+
+  test('your edit is searchable by meaning once you pause', async () => {
+    const page = await pages.createPage({ spaceId: space.id, title: 'Diary', markdown: '' }, OWNER)
+    await pages.savePage(page.id, { markdown: 'Saw the physician today.', baseRev: 1 }, OWNER)
+    // Keyword search sees the edit at once; the indexer waits for the pause.
+    expect((await search('physician')).hits[0]?.pageId).toBe(page.id)
+    await index()
+    expect((await search('medic')).hits.map(h => h.pageId)).not.toContain(page.id)
+    // The indexer runs every 2 s and the pause is 10 s, so this is what it sees within 15 s.
+    await sql`UPDATE pages SET index_after = now() WHERE id = ${page.id}`
+    await index()
+    const { hits } = await search('medic')
+    expect(hits.find(h => h.pageId === page.id)?.match).toBe('semantic')
+  })
+
+  test('an empty query finds nothing and the limit holds', async () => {
+    expect(await search('  ')).toEqual({ hits: [], keywordHits: 0, bestSimilarity: null })
+    expect((await search('the', 1)).hits).toHaveLength(1)
+  })
+})
+
+test('GET /search answers hits and records the search', async () => {
+  const response = await searchRoutes(services).request('/search?q=insurance&limit=5')
+  const hits = await response.json()
+  expect(hits[0].pageId).toBe(clinic)
+  const [event] = await sql`SELECT * FROM events WHERE tool = 'search' ORDER BY id DESC LIMIT 1`
+  expect(event).toMatchObject({
+    actor: 'You',
+    query: 'insurance',
+    result_count: hits.length,
+    keyword_hits: 1,
+  })
+  expect(event!.best_similarity).toBeGreaterThan(0)
+})
+
+test('indexStatus counts live pages, pending pages and chunks', async () => {
+  const before = await indexStatus(sql)
+  await pages.createPage({ spaceId: space.id, title: 'Pending', markdown: 'later' }, OWNER)
+  const after = await indexStatus(sql)
+  expect(after).toMatchObject({
+    pages: before.pages + 1,
+    pendingPages: before.pendingPages + 1,
+    indexedPages: before.indexedPages,
+    model: 'intfloat/multilingual-e5-small',
+  })
+  expect(after.chunks).toBeGreaterThan(0)
+})

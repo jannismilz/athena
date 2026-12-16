@@ -1,4 +1,20 @@
+/**
+ * Search: Postgres full text and vector similarity, merged by rank fusion.
+ *
+ * Keyword search finds names, numbers and exact terms; vector search finds a
+ * passage that says the same thing in other words. Their scores cannot be
+ * compared, so the two lists are merged by rank (reciprocal rank fusion) and
+ * a page found by both rises. Without the embedding service, keyword search
+ * still answers.
+ */
+
 import { Hono } from 'hono'
+import { getSetting, type Sql } from './db.ts'
+import { embeddingsFor } from './embeddings.ts'
+import { recordEvent } from './events.ts'
+import { MODEL_SETTING } from './indexer.ts'
+import { errorMessage, log } from './log.ts'
+import { OWNER } from './pages.ts'
 import type { Services } from './services.ts'
 
 export type SearchHit = {
@@ -19,18 +35,213 @@ export type SearchResult = {
   bestSimilarity: number | null
 }
 
-/** Keyword and vector search merged by rank fusion. Placeholder until search lands. */
+/**
+ * Best vector similarity below which a search counts as poor.
+ *
+ * multilingual-e5-small was trained with a low softmax temperature, so its
+ * cosine similarities bunch between about 0.7 and 1.0 and even an unrelated
+ * passage scores above 0.7 (the model card says so). With the query/passage
+ * prefixes, a passage that answers the query typically scores 0.82 to 0.9 and
+ * unrelated text 0.72 to 0.78. 0.8 sits in the gap.
+ */
+export const POOR_SIMILARITY = 0.8
+
+/** RRF damping constant, the value from Cormack et al. that v1 used. */
+const RRF_K = 60
+const SNIPPET_CHARS = 300
+
+type Ranked = { pageId: number; title: string; headings: string[]; snippet: string }
+
+/** Keyword and vector search merged by rank fusion. */
 export async function searchPages(
-  _services: Services,
-  _query: string,
-  _limit = 10,
+  services: Services,
+  query: string,
+  limit = 10,
 ): Promise<SearchResult> {
-  return { hits: [], keywordHits: 0, bestSimilarity: null }
+  const text = query.trim()
+  const size = Math.min(Math.max(Math.trunc(limit) || 10, 1), 50)
+  if (!text) return { hits: [], keywordHits: 0, bestSimilarity: null }
+
+  const [keyword, semantic] = await Promise.all([
+    keywordSearch(services.sql, text, size),
+    vectorSearch(services, text, size).catch(error => {
+      log.warn('semantic search unavailable, keyword results only', {
+        error: errorMessage(error),
+      })
+      return { ranked: [], bestSimilarity: null }
+    }),
+  ])
+
+  const fused = new Map<number, { score: number; keyword?: Ranked; semantic?: Ranked }>()
+  const add = (list: Ranked[], kind: 'keyword' | 'semantic') =>
+    list.forEach((hit, i) => {
+      const entry = fused.get(hit.pageId) ?? { score: 0 }
+      entry.score += 1 / (RRF_K + i + 1)
+      entry[kind] = hit
+      fused.set(hit.pageId, entry)
+    })
+  add(keyword.ranked, 'keyword')
+  add(semantic.ranked, 'semantic')
+
+  const top = [...fused.values()].sort((a, b) => b.score - a.score).slice(0, size)
+  const paths = await pathsOf(
+    services.sql,
+    top.map(e => (e.semantic ?? e.keyword)!.pageId),
+  )
+  const hits = top.map(({ score, keyword: k, semantic: s }): SearchHit => {
+    // The passage carries headings, so it describes the hit better than a headline.
+    const best = (s ?? k)!
+    return {
+      pageId: best.pageId,
+      path: paths.get(best.pageId) ?? '',
+      title: best.title,
+      headings: best.headings,
+      snippet: best.snippet,
+      match: k && s ? 'both' : k ? 'keyword' : 'semantic',
+      score,
+    }
+  })
+  return { hits, keywordHits: keyword.total, bestSimilarity: semantic.bestSimilarity }
+}
+
+async function keywordSearch(
+  sql: Sql,
+  text: string,
+  size: number,
+): Promise<{ ranked: Ranked[]; total: number }> {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu)
+  if (!words) return { ranked: [], total: 0 }
+  // Prefixes find a word while it is still being typed (`kube` finds `kubernetes`).
+  // Skipped when the query uses websearch syntax, whose meaning they would blur.
+  const operators = /"|(^|\s)-|\bor\b/i.test(text)
+  const prefix = operators ? null : words.map(w => `${w}:*`).join(' & ')
+  const rows = await sql`
+    WITH q AS (
+      SELECT websearch_to_tsquery('simple', ${text})
+             ${prefix ? sql`|| to_tsquery('simple', ${prefix})` : sql``} AS query
+    )
+    SELECT id, title, count(*) OVER () AS total,
+           ts_headline('simple', markdown, q.query,
+             'MaxWords=40, MinWords=15, MaxFragments=2, FragmentDelimiter=" … ", StartSel="", StopSel=""'
+           ) AS snippet
+    FROM pages, q
+    WHERE deleted_at IS NULL AND search @@ q.query
+    ORDER BY ts_rank(search, q.query) DESC, updated_at DESC
+    LIMIT ${size}
+  `
+  return {
+    ranked: rows.map(row => ({
+      pageId: row.id,
+      title: row.title,
+      headings: [],
+      snippet: clip(row.snippet),
+    })),
+    total: Number(rows[0]?.total ?? 0),
+  }
+}
+
+async function vectorSearch(
+  services: Services,
+  text: string,
+  size: number,
+): Promise<{ ranked: Ranked[]; bestSimilarity: number | null }> {
+  const vector = `[${(await embeddingsFor(services.config).embedQuery(text)).join(',')}]`
+  // Exact scan, no ANN index: a personal wiki has a few thousand chunks at most.
+  // More chunks than pages are fetched, since one page often has several near the top.
+  const rows = await services.sql`
+    SELECT c.page_id, p.title, c.headings, c.content,
+           1 - (c.embedding <=> ${vector}::vector) AS similarity
+    FROM chunks c JOIN pages p ON p.id = c.page_id
+    WHERE p.deleted_at IS NULL
+    ORDER BY c.embedding <=> ${vector}::vector
+    LIMIT ${size * 4}
+  `
+  const ranked: Ranked[] = []
+  const seen = new Set<number>()
+  for (const row of rows) {
+    if (seen.has(row.page_id) || ranked.length >= size) continue
+    seen.add(row.page_id)
+    ranked.push({
+      pageId: row.page_id,
+      title: row.title,
+      // The first entry is the page title, already in `title`.
+      headings: (row.headings as string[]).slice(1),
+      snippet: clip(row.content),
+    })
+  }
+  return { ranked, bestSimilarity: rows[0] ? Number(rows[0].similarity) : null }
+}
+
+function clip(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length <= SNIPPET_CHARS ? flat : `${flat.slice(0, SNIPPET_CHARS - 1)}…`
+}
+
+/** Paths of live pages: space slug and every ancestor's slug. */
+async function pathsOf(sql: Sql, ids: number[]): Promise<Map<number, string>> {
+  if (!ids.length) return new Map()
+  const rows = await sql`
+    WITH RECURSIVE up AS (
+      SELECT id AS page_id, parent_id, space_id, slug::text AS path
+      FROM pages WHERE id = ANY(${ids}::int[])
+      UNION ALL
+      SELECT up.page_id, p.parent_id, up.space_id, p.slug || '/' || up.path
+      FROM up JOIN pages p ON p.id = up.parent_id
+    )
+    SELECT up.page_id, s.slug || '/' || up.path AS path
+    FROM up JOIN spaces s ON s.id = up.space_id
+    WHERE up.parent_id IS NULL
+  `
+  return new Map(rows.map(row => [row.page_id as number, row.path as string]))
+}
+
+export type IndexStatus = {
+  pages: number
+  indexedPages: number
+  pendingPages: number
+  chunks: number
+  /** The model the index was built with, null before the indexer first ran. */
+  model: string | null
+}
+
+/** Live pages only: trashed pages keep their chunks but are not searched. */
+export async function indexStatus(sql: Sql): Promise<IndexStatus> {
+  const [row] = await sql`
+    SELECT count(*)::int AS pages,
+           count(*) FILTER (WHERE indexed_rev >= rev)::int AS indexed,
+           (SELECT count(*)::int FROM chunks c JOIN pages p ON p.id = c.page_id
+            WHERE p.deleted_at IS NULL) AS chunks
+    FROM pages WHERE deleted_at IS NULL
+  `
+  const pages = Number(row?.pages ?? 0)
+  const indexedPages = Number(row?.indexed ?? 0)
+  return {
+    pages,
+    indexedPages,
+    pendingPages: pages - indexedPages,
+    chunks: Number(row?.chunks ?? 0),
+    model: await getSetting(sql, MODEL_SETTING),
+  }
 }
 
 /** Mounted under /api, behind the login. */
-export function searchRoutes(_services: Services): Hono {
+export function searchRoutes(services: Services): Hono {
   const app = new Hono()
-  app.get('/search', c => c.json([]))
+  app.get('/search', async c => {
+    const query = (c.req.query('q') ?? '').trim()
+    if (!query) return c.json([])
+    const started = performance.now()
+    const result = await searchPages(services, query, Number(c.req.query('limit') ?? 10))
+    await recordEvent(services.sql, {
+      actor: OWNER.name,
+      tool: 'search',
+      query,
+      resultCount: result.hits.length,
+      durationMs: Math.round(performance.now() - started),
+      keywordHits: result.keywordHits,
+      bestSimilarity: result.bestSimilarity,
+    })
+    return c.json(result.hits)
+  })
   return app
 }
