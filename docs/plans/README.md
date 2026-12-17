@@ -12,6 +12,9 @@ problem, the decisions, the steps with file names, the tests and when it is done
 | 5 | [Table of contents block](05-table-of-contents.md) | 4 | | |
 | 6 | [Command palette](06-command-palette.md) | | | |
 | 7 | [AI names and permissions](07-ai-permissions.md) | | | yes |
+| 8 | [Get CI green](08-ci-green.md) | | | |
+| 9 | [Update the README for the release](09-readme.md) | 8 | | |
+| 10 | [One design system](10-design-system.md) | 9 | | |
 
 Work in this order, one commit (or pull request) per plan. Plan 4 also rebuilds the print view, which
 5 and 6 rely on. Plans 7 and 8 are independent of the others.
