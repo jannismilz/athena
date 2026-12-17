@@ -96,6 +96,11 @@ revoking a client locks it out at once.
 - **Code blocks** are colored by language. Pick the language at the top left of
   a block (it is stored in the fence, as in ` ```ts `), and copy the code with
   **Copy**. Blocks without a language stay plain text; nothing is guessed.
+- **Diagrams** are code blocks in the language `mermaid`: type `/diagram`, or
+  pick *Mermaid* for a block. The page shows the drawing; click it to edit the
+  source with a live preview, and press Escape or **Done** to leave. Diagrams
+  follow the theme and appear in the PDF. See
+  [Mermaid's syntax](https://mermaid.js.org/intro/syntax-reference.html).
 - **Saving** is automatic, one second after you stop typing and every five
   seconds while you type. Unsaved text also stays in the browser until it is
   saved.
@@ -317,6 +322,9 @@ with the dump; if you skip it, the indexer rebuilds it.
   bytes, display inline. Everything else, SVG included, downloads.
 - Raw HTML in pages shows as source and never runs. The app sends a strict
   Content Security Policy.
+- Diagrams are drawn as images. Whatever a diagram contains, it cannot run
+  scripts, load anything or change the page; the cost is that links in a
+  diagram are not clickable.
 - Pages show only uploaded images. An image from another server would let a
   page an AI wrote send data elsewhere the moment you open it, so the browser
   does not load it. Upload the image instead.

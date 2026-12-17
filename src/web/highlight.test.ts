@@ -81,9 +81,9 @@ describe('highlighter', () => {
     expect(highlighter.highlight('ts', code).children).toEqual(plain(code))
   })
 
-  test('every language in the picker is registered', () => {
+  test('every language in the picker is registered, except Mermaid, which is drawn', () => {
     for (const { value } of LANGUAGES) {
-      expect(highlighter.registered(value)).toBe(true)
+      expect(highlighter.registered(value)).toBe(value !== 'mermaid')
     }
   })
 

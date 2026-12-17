@@ -52,6 +52,8 @@ Writing:
     an unsorted note into the Inbox for the owner to file later.
   - delete_page moves a page and its subpages to the trash. Only the owner can
     restore it from there.
+  - A code block in the language mermaid (\`\`\`mermaid) is shown as a diagram:
+    flowcharts, sequence diagrams, Gantt charts and the other Mermaid types.
 
 Write plain Markdown. Do not add signatures or provenance notes: the history
 records who changed what and when.`

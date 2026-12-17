@@ -163,6 +163,19 @@ describe('specific normalizations', () => {
     expect(markdown).toBe(normalize(start))
   })
 
+  test('a mermaid fence comes out unchanged', () => {
+    const diagram = [
+      '```mermaid',
+      '%%{init: {"theme": "forest"}}%%',
+      'flowchart TD',
+      '  A[Start<br>here] -->|yes| B{Ok?}',
+      '  B -- no --> C["<b>quoted</b> & *not* markdown"]',
+      '```',
+      '',
+    ].join('\n')
+    expect(normalize(diagram)).toBe(diagram)
+  })
+
   test('the default block of the doc and table cells is a paragraph', () => {
     expect(schema.topNodeType.contentMatch.defaultType?.name).toBe('paragraph')
     expect(schema.nodes.tableCell?.contentMatch.defaultType?.name).toBe('paragraph')

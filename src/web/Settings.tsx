@@ -2,20 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
+import { currentTheme, setTheme } from './theme.ts'
 import { confirm, copyText, fullTime, notify, prompt, timeAgo } from './ui.tsx'
-
-export type Theme = 'system' | 'light' | 'dark'
-const THEME_KEY = 'athena.theme'
-
-export function currentTheme(): Theme {
-  const stored = localStorage.getItem(THEME_KEY)
-  return stored === 'light' || stored === 'dark' ? stored : 'system'
-}
-
-export function setTheme(theme: Theme): void {
-  localStorage.setItem(THEME_KEY, theme)
-  document.documentElement.dataset.theme = theme
-}
 
 export function Settings() {
   const [theme, setThemeState] = useState(currentTheme)

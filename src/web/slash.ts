@@ -26,6 +26,8 @@ export type SlashListener = {
   key: (event: KeyboardEvent) => boolean
 }
 
+const DIAGRAM_EXAMPLE = 'flowchart LR\n  A[Start] --> B[End]'
+
 export function slashItems(pickImage: (editor: Editor) => void): SlashItem[] {
   const block = (
     title: string,
@@ -48,6 +50,23 @@ export function slashItems(pickImage: (editor: Editor) => void): SlashItem[] {
     block('Task list', 'A list with checkboxes', 'todo checkbox', c => c.toggleTaskList()),
     block('Quote', 'A quotation', 'blockquote citation', c => c.toggleBlockquote()),
     block('Code block', 'Code with a fence', 'pre fence snippet', c => c.toggleCodeBlock()),
+    {
+      title: 'Diagram',
+      hint: 'Flowchart, sequence, Gantt (Mermaid)',
+      keywords: 'mermaid flowchart graph chart',
+      run: (editor, range) =>
+        editor
+          .chain()
+          .focus()
+          .deleteRange(range)
+          .setCodeBlock({ language: 'mermaid' })
+          // As text: the cursor ends inside the block, so its source is open for editing.
+          .command(({ tr }) => {
+            tr.insertText(DIAGRAM_EXAMPLE)
+            return true
+          })
+          .run(),
+    },
     block('Table', '3 × 3 with a header row', 'grid', c =>
       c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }),
     ),

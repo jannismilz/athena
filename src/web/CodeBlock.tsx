@@ -3,7 +3,7 @@
  * picker and a Copy button. The node, its attributes and its Markdown are the shared ones.
  */
 
-import type { Node } from '@tiptap/core'
+import type { KeyboardShortcutCommand, Node } from '@tiptap/core'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import {
   NodeViewContent,
@@ -11,9 +11,10 @@ import {
   type ReactNodeViewProps,
   ReactNodeViewRenderer,
 } from '@tiptap/react'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { markdownExtensions } from '../shared/markdown.ts'
+import { DiagramView, enterDiagram, isDiagram, leaveDiagram } from './DiagramBlock.tsx'
 import { entryOf, highlighter, LANGUAGES, languageOf, withLanguage } from './highlight.ts'
 import { copyText } from './ui.tsx'
 
@@ -24,6 +25,21 @@ export const HighlightedCodeBlock = CodeBlockLowlight.extend({
   parseMarkdown: shared.config.parseMarkdown,
   renderMarkdown: shared.config.renderMarkdown,
   addNodeView: () => ReactNodeViewRenderer(CodeBlockView),
+  addKeyboardShortcuts() {
+    const parent = this.parent?.() ?? {}
+    const arrow =
+      (key: string, dir: 1 | -1, vertical: boolean): KeyboardShortcutCommand =>
+      props =>
+        enterDiagram(props.editor, dir, vertical) || (parent[key]?.(props) ?? false)
+    return {
+      ...parent,
+      Escape: ({ editor }) => leaveDiagram(editor),
+      ArrowDown: arrow('ArrowDown', 1, true),
+      ArrowRight: arrow('ArrowRight', 1, false),
+      ArrowUp: arrow('ArrowUp', -1, true),
+      ArrowLeft: arrow('ArrowLeft', -1, false),
+    }
+  },
 }).configure({ lowlight: highlighter })
 
 /** The language as the header names it: the picker's label, or the fence's word as written. */
@@ -31,7 +47,8 @@ function languageLabel(info: string | null): string {
   return entryOf(info)?.label ?? (info ?? '').trim().split(/\s+/)[0] ?? ''
 }
 
-function CodeBlockView({ node, editor, getPos, updateAttributes }: ReactNodeViewProps) {
+function CodeBlockView(props: ReactNodeViewProps) {
+  const { node, editor, getPos, updateAttributes } = props
   const info = (node.attrs.language as string | null) ?? null
   const label = languageLabel(info)
 
@@ -46,38 +63,47 @@ function CodeBlockView({ node, editor, getPos, updateAttributes }: ReactNodeView
     }
   }
 
+  const header = (extra?: ReactNode, onPickerOpen?: (open: boolean) => void) => (
+    <div className="code-block-header" contentEditable={false}>
+      <LanguagePicker
+        info={info}
+        label={label || 'Plain text'}
+        onOpenChange={onPickerOpen}
+        onChoose={language => {
+          const next = withLanguage(info, language)
+          // Choosing the language it already has is not an edit.
+          if ((next ?? '') !== (info ?? '')) updateAttributes({ language: next })
+          returnToCode()
+        }}
+        onCancel={returnToCode}
+      />
+      <span className="code-block-actions">
+        <button
+          type="button"
+          className="code-block-copy"
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => copyText(node.textContent)}
+        >
+          Copy
+        </button>
+        {extra}
+      </span>
+    </div>
+  )
+
+  // Mermaid draws its diagram; choosing another language turns it back into code.
+  if (isDiagram(info)) return <DiagramView {...props} header={header} />
+
   return (
     <NodeViewWrapper className="code-block">
-      {editor.isEditable ? (
-        <div className="code-block-header" contentEditable={false}>
-          <LanguagePicker
-            info={info}
-            label={label || 'Plain text'}
-            onChoose={language => {
-              const next = withLanguage(info, language)
-              // Choosing the language it already has is not an edit.
-              if ((next ?? '') !== (info ?? '')) updateAttributes({ language: next })
-              returnToCode()
-            }}
-            onCancel={returnToCode}
-          />
-          <button
-            type="button"
-            className="code-block-copy"
-            onMouseDown={event => event.preventDefault()}
-            onClick={() => copyText(node.textContent)}
-          >
-            Copy
-          </button>
-        </div>
-      ) : (
-        // Read-only (the print view): the language as text, nothing to click.
-        label && (
-          <div className="code-block-header" contentEditable={false}>
-            <span className="code-block-language">{label}</span>
-          </div>
-        )
-      )}
+      {editor.isEditable
+        ? header()
+        : // Read-only (the print view): the language as text, nothing to click.
+          label && (
+            <div className="code-block-header" contentEditable={false}>
+              <span className="code-block-language">{label}</span>
+            </div>
+          )}
       <pre>
         {/* Tiptap sets pre-wrap inline. Long lines scroll as in a plain <pre>; print wraps them. */}
         <NodeViewContent<'code'> as="code" style={{ whiteSpace: 'var(--code-wrap, pre)' }} />
@@ -107,11 +133,13 @@ function optionsFor(query: string): Option[] {
 function LanguagePicker({
   info,
   label,
+  onOpenChange,
   onChoose,
   onCancel,
 }: {
   info: string | null
   label: string
+  onOpenChange?: (open: boolean) => void
   onChoose: (language: string | null) => void
   onCancel: () => void
 }) {
@@ -123,6 +151,14 @@ function LanguagePicker({
   const popover = useRef<HTMLDivElement>(null)
   const id = useId()
   const options = useMemo(() => optionsFor(query), [query])
+  // Told in the same handler that opens or closes the list, so a diagram keeps its header
+  // while the filter, not the editor, has the focus.
+  const openChange = useRef(onOpenChange)
+  openChange.current = onOpenChange
+  const setShown = (shown: boolean) => {
+    setOpen(shown)
+    openChange.current?.(shown)
+  }
 
   const show = () => {
     const rect = button.current?.getBoundingClientRect()
@@ -141,10 +177,10 @@ function LanguagePicker({
         optionsFor('').findIndex(option => option.value === current),
       ),
     )
-    setOpen(true)
+    setShown(true)
   }
 
-  const close = () => setOpen(false)
+  const close = () => setShown(false)
   const choose = (option: Option | undefined) => {
     if (!option) return
     close()
@@ -158,7 +194,10 @@ function LanguagePicker({
   // A click elsewhere, scrolling the page or resizing the window closes the list.
   useEffect(() => {
     if (!open) return
-    const hide = () => setOpen(false)
+    const hide = () => {
+      setOpen(false)
+      openChange.current?.(false)
+    }
     const outside = (event: Event) => {
       const target = event.target as globalThis.Node
       if (!popover.current?.contains(target) && !button.current?.contains(target)) hide()

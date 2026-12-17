@@ -17,7 +17,10 @@ export const MAX_HIGHLIGHT_CHARS = 20_000
 const grammars = { ...common, dockerfile, nginx, powershell }
 const base = createLowlight(grammars)
 
-/** The languages the picker offers. `value` goes into the fence, so it is the usual short form. */
+/**
+ * The languages the picker offers. `value` goes into the fence, so it is the usual short form.
+ * Mermaid is not highlighted: its block shows the diagram (DiagramBlock.tsx).
+ */
 export const LANGUAGES: { value: string; label: string }[] = [
   { value: 'arduino', label: 'Arduino' },
   { value: 'bash', label: 'Bash' },
@@ -39,6 +42,7 @@ export const LANGUAGES: { value: string; label: string }[] = [
   { value: 'lua', label: 'Lua' },
   { value: 'makefile', label: 'Makefile' },
   { value: 'md', label: 'Markdown' },
+  { value: 'mermaid', label: 'Mermaid' },
   { value: 'nginx', label: 'Nginx' },
   { value: 'objectivec', label: 'Objective-C' },
   { value: 'perl', label: 'Perl' },

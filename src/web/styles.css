@@ -1215,6 +1215,100 @@ span.code-block-language {
 .language-menu input:focus {
   border-color: var(--accent);
 }
+.code-block-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+/* Diagrams: a Mermaid code block. The source shows only while the cursor is inside. */
+.diagram-block:not(.editing) > pre {
+  display: none;
+}
+.diagram {
+  position: relative;
+  text-align: center;
+  cursor: pointer;
+}
+.print .diagram {
+  cursor: default;
+}
+.diagram-block.editing .diagram {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  cursor: default;
+}
+.diagram-image {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  transition: opacity 0.15s;
+}
+/* Without width and height on the <img>, the browser would draw an SVG image 300 px wide. */
+.prose .diagram img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+/* An error keeps the last good drawing, dimmed. */
+.diagram-image.stale {
+  opacity: 0.35;
+}
+.diagram-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-3);
+  font-size: 14px;
+}
+.diagram-error {
+  margin-top: 6px;
+  color: var(--critical);
+  font: 13px / 1.45 var(--mono);
+  white-space: pre-wrap;
+  text-align: left;
+}
+.diagram-enlarge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: 12px / 1.4 var(--sans);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.diagram:hover .diagram-enlarge,
+.diagram-enlarge:focus-visible {
+  opacity: 1;
+}
+.diagram-enlarge:hover {
+  color: var(--text);
+}
+.modal.diagram-modal {
+  width: auto;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+}
+.diagram-modal-body {
+  overflow: auto;
+  max-height: calc(100vh - 120px);
+  padding: 20px;
+}
+.diagram-modal-body img {
+  display: block;
+  max-width: none;
+}
+.diagram-modal .actions {
+  padding: 0 20px 16px;
+}
 /* highlight.js classes. Not a highlight.js theme: those know nothing of Athena's dark mode. */
 .code-block .hljs-keyword,
 .code-block .hljs-built_in,
@@ -1948,6 +2042,9 @@ a.list-main:hover .list-title {
     /* Read by the code's inline style, see CodeBlock.tsx. */
     --code-wrap: pre-wrap;
     break-inside: avoid;
+  }
+  .diagram-enlarge {
+    display: none;
   }
   .prose h1,
   .prose h2,
