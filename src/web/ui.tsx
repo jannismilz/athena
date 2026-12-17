@@ -188,6 +188,16 @@ export function notify(text: string, options: { error?: boolean } = {}): void {
   )
 }
 
+/** Copies text and says whether that worked. */
+export async function copyText(text: string, done = 'Copied'): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    notify(done)
+  } catch {
+    notify('The clipboard is not available here.', { error: true })
+  }
+}
+
 /** Renders the open prompt or confirm and the notices. Mount once. */
 export function UiHost() {
   const ask = useSyncExternalStore(asks.subscribe, asks.get)

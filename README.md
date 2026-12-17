@@ -93,6 +93,9 @@ revoking a client locks it out at once.
   text. Addresses follow the tree: `/p/work/servers/dns`.
 - **Editing** happens in place: type `/` for blocks, select text for formatting,
   drag blocks by their handle, paste or drop images.
+- **Code blocks** are colored by language. Pick the language at the top left of
+  a block (it is stored in the fence, as in ` ```ts `), and copy the code with
+  **Copy**. Blocks without a language stay plain text; nothing is guessed.
 - **Saving** is automatic, one second after you stop typing and every five
   seconds while you type. Unsaved text also stays in the browser until it is
   saved.

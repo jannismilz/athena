@@ -88,7 +88,11 @@ test('the print view renders in the light theme and opens the print dialog', asy
       ;(window as unknown as { printed: boolean }).printed = true
     }
   })
-  const created = await openNewPage(page, 'Print test', '# Heading\n\nSome text.\n')
+  const created = await openNewPage(
+    page,
+    'Print test',
+    '# Heading\n\nSome text.\n\n```ts\nconst a = 1\n```\n',
+  )
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
   await page.goto(`/p/${created.path}?view=print`)
@@ -101,6 +105,10 @@ test('the print view renders in the light theme and opens the print dialog', asy
   }))
   expect(colors.background).toBe('rgb(255, 255, 255)')
   expect(colors.text).toBe('rgb(20, 23, 21)')
+  // Code is highlighted as in the editor, with nothing to click.
+  await expect(page.locator('.print-page .hljs-keyword')).toHaveText('const')
+  await expect(page.locator('.print-page .code-block-language')).toHaveText('TypeScript')
+  await expect(page.locator('.print-page .code-block button')).toHaveCount(0)
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { printed: boolean }).printed))
     .toBe(true)

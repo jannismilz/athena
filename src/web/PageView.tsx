@@ -8,7 +8,7 @@ import { MoveDialog } from './MoveDialog.tsx'
 import { Outline } from './Outline.tsx'
 import { Link, navigate, pageHref } from './router.tsx'
 import { clearDraft, type Draft, PageSaver, readDraft, type SaveStatus } from './saver.ts'
-import { confirm, fullTime, Menu, MenuItem, notify, timeAgo } from './ui.tsx'
+import { confirm, copyText, fullTime, Menu, MenuItem, notify, timeAgo } from './ui.tsx'
 import { freshPage, LAST_PATH_KEY, useWorkspace } from './workspace.ts'
 
 export function PageView({ page: initial }: { page: Page }) {
@@ -166,14 +166,7 @@ export function PageView({ page: initial }: { page: Page }) {
     }
   }
 
-  const copyMarkdown = async () => {
-    try {
-      await navigator.clipboard.writeText(serialize(editor.getJSON()))
-      notify('Copied as Markdown')
-    } catch {
-      notify('The clipboard is not available here.', { error: true })
-    }
-  }
+  const copyMarkdown = () => copyText(serialize(editor.getJSON()), 'Copied as Markdown')
 
   const openView = async (view: 'history' | 'print') => {
     await saver.save()

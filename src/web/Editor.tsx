@@ -11,8 +11,9 @@ import { CellSelection } from '@tiptap/pm/tables'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { markdownExtensions, parse } from '../shared/markdown.ts'
+import { parse } from '../shared/markdown.ts'
 import { api, errorText } from './api.ts'
+import { renderExtensions } from './blocks.tsx'
 import { createSlash, type SlashItem, type SlashMenuState, slashItems } from './slash.ts'
 import { notify } from './ui.tsx'
 
@@ -71,7 +72,7 @@ export function usePageEditor(markdown: string, onChange: () => void) {
   const extensions = useMemo(() => {
     const items = slashItems(pickImage)
     return [
-      ...markdownExtensions,
+      ...renderExtensions,
       NoUnderline,
       Placeholder.configure({
         placeholder: ({ node }) =>

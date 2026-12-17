@@ -24,6 +24,13 @@
   --critical: #b3261e;
   --add: rgb(20 107 92 / 0.12);
   --del: rgb(179 38 30 / 0.1);
+  /* Code colors: at least 4.5:1 on --surface-2, here and in both dark blocks. */
+  --code-keyword: #8b2f8f;
+  --code-string: #356a10;
+  --code-number: #9c4a00;
+  --code-comment: #5f6862;
+  --code-title: #1d5a96;
+  --code-attr: #7f5600;
   --hover: rgb(20 23 21 / 0.05);
   --shadow: 0 1px 2px rgb(20 23 21 / 0.04);
   --shadow-pop: 0 8px 28px rgb(20 23 21 / 0.14), 0 1px 3px rgb(20 23 21 / 0.08);
@@ -54,6 +61,12 @@
     --critical: #f2b8b5;
     --add: rgb(69 168 148 / 0.16);
     --del: rgb(242 184 181 / 0.12);
+    --code-keyword: #d39be6;
+    --code-string: #a6cf78;
+    --code-number: #eda872;
+    --code-comment: #8a958e;
+    --code-title: #86b8ea;
+    --code-attr: #dcc06a;
     --hover: rgb(233 236 232 / 0.06);
     --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
@@ -78,6 +91,12 @@
   --critical: #f2b8b5;
   --add: rgb(69 168 148 / 0.16);
   --del: rgb(242 184 181 / 0.12);
+  --code-keyword: #d39be6;
+  --code-string: #a6cf78;
+  --code-number: #eda872;
+  --code-comment: #8a958e;
+  --code-title: #86b8ea;
+  --code-attr: #dcc06a;
   --hover: rgb(233 236 232 / 0.06);
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
@@ -1126,6 +1145,129 @@ button.tree-toggle:hover {
 .prose pre[data-raw-markdown]::before {
   content: "Markdown";
 }
+/* Code blocks: a header with the language and Copy, then the code. */
+.code-block {
+  margin: 0.8em 0;
+}
+.code-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  font: 12px / 1.4 var(--sans);
+  color: var(--text-2);
+  user-select: none;
+}
+.code-block-header + pre {
+  margin-top: 0;
+  padding-top: 6px;
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.code-block > pre {
+  margin-bottom: 0;
+}
+.code-block-header button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-2);
+}
+.code-block-header button:hover,
+.code-block-header button[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+span.code-block-language {
+  padding: 2px 6px;
+}
+.language-menu {
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  overflow: hidden;
+}
+/* Only the list scrolls, so the filter stays in view. */
+.language-menu [role="listbox"] {
+  min-height: 0;
+  overflow-y: auto;
+}
+.language-menu input {
+  flex: none;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  outline: none;
+  font-size: 14px;
+}
+.language-menu input:focus {
+  border-color: var(--accent);
+}
+/* highlight.js classes. Not a highlight.js theme: those know nothing of Athena's dark mode. */
+.code-block .hljs-keyword,
+.code-block .hljs-built_in,
+.code-block .hljs-literal,
+.code-block .hljs-selector-tag,
+.code-block .hljs-doctag {
+  color: var(--code-keyword);
+}
+.code-block .hljs-string,
+.code-block .hljs-regexp,
+.code-block .hljs-char,
+.code-block .hljs-addition {
+  color: var(--code-string);
+}
+.code-block .hljs-number,
+.code-block .hljs-symbol,
+.code-block .hljs-bullet,
+.code-block .hljs-link {
+  color: var(--code-number);
+}
+.code-block .hljs-comment,
+.code-block .hljs-quote {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.code-block .hljs-title,
+.code-block .hljs-section,
+.code-block .hljs-name,
+.code-block .hljs-type,
+.code-block .hljs-selector-id,
+.code-block .hljs-selector-class {
+  color: var(--code-title);
+}
+.code-block .hljs-attr,
+.code-block .hljs-attribute,
+.code-block .hljs-variable,
+.code-block .hljs-template-variable,
+.code-block .hljs-property,
+.code-block .hljs-meta,
+.code-block .hljs-selector-attr,
+.code-block .hljs-selector-pseudo {
+  color: var(--code-attr);
+}
+.code-block .hljs-deletion {
+  color: var(--critical);
+}
+.code-block .hljs-emphasis {
+  font-style: italic;
+}
+.code-block .hljs-strong,
+.code-block .hljs-section {
+  font-weight: 600;
+}
 .prose code[data-raw-inline] {
   color: var(--text-2);
 }
@@ -1768,6 +1910,10 @@ a.list-main:hover .list-title {
 .print .prose input[type="checkbox"] {
   pointer-events: none;
 }
+/* The read-only editor may select its first block. Nothing selected belongs on paper. */
+.print .prose .ProseMirror-selectednode {
+  outline: none;
+}
 
 @media print {
   @page {
@@ -1797,6 +1943,11 @@ a.list-main:hover .list-title {
   }
   .prose pre {
     white-space: pre-wrap;
+  }
+  .code-block {
+    /* Read by the code's inline style, see CodeBlock.tsx. */
+    --code-wrap: pre-wrap;
+    break-inside: avoid;
   }
   .prose h1,
   .prose h2,

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
-import { confirm, fullTime, notify, prompt, timeAgo } from './ui.tsx'
+import { confirm, copyText, fullTime, notify, prompt, timeAgo } from './ui.tsx'
 
 export type Theme = 'system' | 'light' | 'dark'
 const THEME_KEY = 'athena.theme'
@@ -133,16 +133,7 @@ function AiAccess() {
           </p>
           <div className="secret-row">
             <code>{secret.value}</code>
-            <button
-              type="button"
-              className="button"
-              onClick={() =>
-                navigator.clipboard.writeText(secret.value).then(
-                  () => notify('Copied'),
-                  () => notify('The clipboard is not available here.', { error: true }),
-                )
-              }
-            >
+            <button type="button" className="button" onClick={() => copyText(secret.value)}>
               Copy
             </button>
             <button type="button" className="button" onClick={() => setSecret(null)}>
