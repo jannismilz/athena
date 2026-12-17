@@ -5,12 +5,13 @@ import { ApiError, api, errorText, type PageSummary, type Resolved, type Space }
 import { History } from './History.tsx'
 import { createPage } from './PageTree.tsx'
 import { PageView } from './PageView.tsx'
+import { Palette } from './Palette.tsx'
 import { Print } from './Print.tsx'
 import { Link, navigate, pageHref, pathFromHref, useLocation } from './router.tsx'
-import { SearchDialog } from './SearchDialog.tsx'
 import { Settings } from './Settings.tsx'
-import { createSpace, Sidebar } from './Sidebar.tsx'
+import { Sidebar } from './Sidebar.tsx'
 import { Stats } from './Stats.tsx'
+import { createSpace } from './spaceActions.ts'
 import { Trash } from './Trash.tsx'
 import { UiHost } from './ui.tsx'
 import { LAST_PATH_KEY, useWorkspace, type Workspace, WorkspaceContext } from './workspace.ts'
@@ -22,7 +23,7 @@ export function App() {
   const [spaces, setSpaces] = useState<Space[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [pages, setPages] = useState<{ spaceId: number; list: PageSummary[] } | null>(null)
-  const [searchOpen, setSearchOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const lastSpace = useRef<Space | null>(null)
 
@@ -92,7 +93,7 @@ export function App() {
     })
   }, [])
 
-  const openSearch = useCallback(() => setSearchOpen(true), [])
+  const openPalette = useCallback(() => setPaletteOpen(true), [])
 
   const workspace = useMemo<Workspace>(
     () => ({
@@ -102,16 +103,18 @@ export function App() {
       reloadSpaces,
       reloadPages,
       patchPage,
-      openSearch,
+      openPalette,
     }),
-    [spaces, space, pages, reloadSpaces, reloadPages, patchPage, openSearch],
+    [spaces, space, pages, reloadSpaces, reloadPages, patchPage, openPalette],
   )
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        setSearchOpen(open => !open)
+        // Not on top of a confirmation or another dialog.
+        if (document.querySelector('dialog[open]:not(.palette)')) return
+        setPaletteOpen(open => !open)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -178,7 +181,12 @@ export function App() {
               </svg>
             </button>
             <span className="mobile-title">{space?.name ?? 'Athena'}</span>
-            <button type="button" className="icon-button" aria-label="Search" onClick={openSearch}>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Search or command"
+              onClick={openPalette}
+            >
               <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
                 <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
                 <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" />
@@ -199,7 +207,7 @@ export function App() {
           )}
           <main id="main">{content}</main>
         </div>
-        {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} />}
+        {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
       </div>
       <UiHost />
     </WorkspaceContext.Provider>

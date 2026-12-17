@@ -1,63 +1,16 @@
-/** The left column: space switcher, search, page tree and the app's other places. */
+/** The left column: space switcher, search and commands, page tree and the app's other places. */
 
-import { api, errorText, type Space } from './api.ts'
 import { createPage, PageTree } from './PageTree.tsx'
-import { Link, navigate, pageHref, pathFromHref, useLocation } from './router.tsx'
-import { confirm, Menu, MenuItem, notify, prompt } from './ui.tsx'
+import { Link, navigate, pageHref, useLocation } from './router.tsx'
+import { createSpace, deleteSpace, renameSpace } from './spaceActions.ts'
+import { Menu, MenuItem } from './ui.tsx'
 import { useWorkspace } from './workspace.ts'
 
 export const isMac = navigator.platform.startsWith('Mac')
 
-export async function createSpace(reload: () => Promise<void>): Promise<void> {
-  const name = await prompt('New space', { action: 'Create' })
-  if (!name) return
-  try {
-    const space = await api.createSpace(name)
-    await reload()
-    navigate(pageHref(space.slug))
-  } catch (error) {
-    notify(errorText(error), { error: true })
-  }
-}
-
 export function Sidebar({ onClose }: { onClose: () => void }) {
-  const { spaces, space, reloadSpaces, reloadPages, openSearch } = useWorkspace()
+  const { spaces, space, reloadSpaces, reloadPages, openPalette } = useWorkspace()
   const location = useLocation()
-
-  const renameSpace = async (target: Space) => {
-    const name = await prompt('Rename space', { value: target.name, action: 'Rename' })
-    if (!name || name === target.name) return
-    try {
-      const renamed = await api.updateSpace(target.id, { name })
-      await reloadSpaces()
-      const path = pathFromHref(location.path)
-      if (path && (path === target.slug || path.startsWith(`${target.slug}/`))) {
-        const query = location.query.size ? `?${location.query}` : ''
-        navigate(pageHref(renamed.slug + path.slice(target.slug.length)) + query, {
-          replace: true,
-        })
-      }
-    } catch (error) {
-      notify(errorText(error), { error: true })
-    }
-  }
-
-  const deleteSpace = async (target: Space) => {
-    const ok = await confirm(
-      `Delete “${target.name}”?`,
-      'Only an empty space can be deleted, with nothing of it in the trash either.',
-      { action: 'Delete space', danger: true },
-    )
-    if (!ok) return
-    try {
-      await api.deleteSpace(target.id)
-      await reloadSpaces()
-      notify('Space deleted')
-      navigate('/')
-    } catch (error) {
-      notify(errorText(error), { error: true })
-    }
-  }
 
   const here = location.path
   return (
@@ -87,8 +40,10 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
           <MenuItem onSelect={() => createSpace(reloadSpaces)}>New space…</MenuItem>
           {space && (
             <>
-              <MenuItem onSelect={() => renameSpace(space)}>Rename “{space.name}”…</MenuItem>
-              <MenuItem danger onSelect={() => deleteSpace(space)}>
+              <MenuItem onSelect={() => renameSpace(space, reloadSpaces)}>
+                Rename “{space.name}”…
+              </MenuItem>
+              <MenuItem danger onSelect={() => deleteSpace(space, reloadSpaces)}>
                 Delete “{space.name}”…
               </MenuItem>
             </>
@@ -104,12 +59,12 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
         </button>
       </div>
 
-      <button type="button" className="search-button" onClick={openSearch}>
+      <button type="button" className="search-button" onClick={openPalette}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
           <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" />
         </svg>
-        <span>Search</span>
+        <span>Search or command</span>
         <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
 

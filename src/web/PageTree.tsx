@@ -22,14 +22,19 @@ function loadExpanded(): Set<number> {
   }
 }
 
-/** Create a page and open it with its title selected. */
+/**
+ * Create a page and open it. Without a title it is "Untitled" with the title selected, to type
+ * the name; with one the cursor goes into the text.
+ */
 export async function createPage(
   target: { spaceId: number; parentId: number | null },
   reload: () => Promise<void>,
+  title?: string,
 ): Promise<void> {
   try {
-    const page = await api.createPage({ ...target, title: 'Untitled' })
+    const page = await api.createPage({ ...target, title: title ?? 'Untitled' })
     freshPage.id = page.id
+    freshPage.focus = title ? 'text' : 'title'
     await reload()
     navigate(pageHref(page.path))
   } catch (error) {

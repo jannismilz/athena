@@ -43,3 +43,8 @@ function subscribe(onChange: () => void): () => void {
 export function useResolvedTheme(): 'light' | 'dark' {
   return useSyncExternalStore(subscribe, resolvedTheme)
 }
+
+/** The setting itself, kept current when the palette or another view changes it. */
+export function useThemeSetting(): Theme {
+  return useSyncExternalStore(subscribe, currentTheme)
+}

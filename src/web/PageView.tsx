@@ -3,6 +3,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { parse, serialize } from '../shared/markdown.ts'
 import { api, errorText, type Page, type PageSummary } from './api.ts'
+import { type Command, usePageCommands } from './commands.ts'
 import { PageEditor, usePageEditor } from './Editor.tsx'
 import { MoveDialog } from './MoveDialog.tsx'
 import { Outline } from './Outline.tsx'
@@ -88,8 +89,11 @@ export function PageView({ page: initial }: { page: Page }) {
     localStorage.setItem(LAST_PATH_KEY, initial.path)
     if (freshPage.id === initial.id) {
       freshPage.id = 0
-      titleRef.current?.focus()
-      titleRef.current?.select()
+      if (freshPage.focus === 'text') editor.commands.focus('start')
+      else {
+        titleRef.current?.focus()
+        titleRef.current?.select()
+      }
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
@@ -173,6 +177,47 @@ export function PageView({ page: initial }: { page: Page }) {
     navigate(pageHref(path, view))
   }
 
+  // The page menu and the command palette show this list.
+  const commands: Command[] = [
+    {
+      id: 'history',
+      group: 'This page',
+      title: 'History',
+      keywords: 'versions changes diff restore',
+      run: () => openView('history'),
+    },
+    {
+      id: 'export-pdf',
+      group: 'This page',
+      title: 'Export PDF',
+      keywords: 'pdf print',
+      run: () => openView('print'),
+    },
+    {
+      id: 'copy-markdown',
+      group: 'This page',
+      title: 'Copy as Markdown',
+      keywords: 'clipboard source',
+      run: copyMarkdown,
+    },
+    {
+      id: 'move',
+      group: 'This page',
+      title: 'Move…',
+      keywords: 'parent space',
+      run: () => setMoving(true),
+    },
+    {
+      id: 'trash',
+      group: 'This page',
+      title: 'Move to trash',
+      keywords: 'delete remove',
+      danger: true,
+      run: deletePage,
+    },
+  ]
+  usePageCommands(commands)
+
   const conflict = saver.conflict
   return (
     <div className="page-shell">
@@ -180,13 +225,11 @@ export function PageView({ page: initial }: { page: Page }) {
         <Breadcrumbs pages={workspace.pages} pageId={initial.id} path={path} title={title} />
         <StatusBadge status={saver.status} error={saver.error} page={saver.page} />
         <Menu label="Page actions" button={<Dots />} align="right">
-          <MenuItem onSelect={() => openView('history')}>History</MenuItem>
-          <MenuItem onSelect={() => openView('print')}>Export PDF</MenuItem>
-          <MenuItem onSelect={() => copyMarkdown()}>Copy as Markdown</MenuItem>
-          <MenuItem onSelect={() => setMoving(true)}>Move…</MenuItem>
-          <MenuItem danger onSelect={() => deletePage()}>
-            Move to trash
-          </MenuItem>
+          {commands.map(command => (
+            <MenuItem key={command.id} danger={command.danger} onSelect={command.run}>
+              {command.title}
+            </MenuItem>
+          ))}
         </Menu>
       </header>
       <div className="page-body">

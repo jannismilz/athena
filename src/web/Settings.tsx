@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
-import { currentTheme, setTheme } from './theme.ts'
+import { setTheme, useThemeSetting } from './theme.ts'
 import { confirm, copyText, fullTime, notify, prompt, timeAgo } from './ui.tsx'
 
 export function Settings() {
-  const [theme, setThemeState] = useState(currentTheme)
+  const theme = useThemeSetting()
   return (
     <div className="plain-page">
       <header className="plain-head">
@@ -23,10 +23,7 @@ export function Settings() {
               type="button"
               role="radio"
               aria-checked={theme === value}
-              onClick={() => {
-                setTheme(value)
-                setThemeState(value)
-              }}
+              onClick={() => setTheme(value)}
             >
               {value[0]!.toUpperCase() + value.slice(1)}
             </button>

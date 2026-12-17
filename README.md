@@ -91,6 +91,13 @@ revoking a client locks it out at once.
 
 - **Spaces** hold pages, and pages hold subpages. A folder is a page without
   text. Addresses follow the tree: `/p/work/servers/dns`.
+- **Command palette.** ⌘K (Ctrl+K) finds pages by title and by text, and runs
+  commands: create a page or a space, go to a space, the trash, statistics or
+  settings, act on the open page (history, PDF, copy as Markdown, move, trash),
+  rename or delete the space, switch the theme, log out. Start with `>` for
+  commands only. A name nothing has yet is offered as *Create page "…"* and
+  *Create space "…"* once the search has finished. The page menu lists the same
+  page commands.
 - **Editing** happens in place: type `/` for blocks, select text for formatting,
   drag blocks by their handle, paste or drop images.
 - **Code blocks** are colored by language. Pick the language at the top left of

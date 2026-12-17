@@ -13,7 +13,7 @@ export type Workspace = {
   reloadPages: () => Promise<void>
   /** Show a saved title or address in the tree without loading it again. */
   patchPage: (page: PageSummary) => void
-  openSearch: () => void
+  openPalette: () => void
 }
 
 export const WorkspaceContext = createContext<Workspace | null>(null)
@@ -24,7 +24,10 @@ export function useWorkspace(): Workspace {
   return workspace
 }
 
-/** The page whose title should be focused when it opens: a page you just created. */
-export const freshPage = { id: 0 }
+/**
+ * A page you just created, focused when it opens: its title selected, to name it, or the text
+ * when it was created with a name.
+ */
+export const freshPage: { id: number; focus: 'title' | 'text' } = { id: 0, focus: 'title' }
 
 export const LAST_PATH_KEY = 'athena.last'
