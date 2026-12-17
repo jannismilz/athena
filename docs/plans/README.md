@@ -5,14 +5,13 @@ problem, the decisions, the steps with file names, the tests and when it is done
 
 | # | Plan | Needs | New dependencies | Migration |
 |---|---|---|---|---|
-| 1 | [Clipboard over HTTP](01-clipboard.md) | | | |
-| 2 | [No empty history records](02-empty-history.md) | | | yes |
-| 3 | ["All time" statistics](03-all-time-statistics.md) | | | |
-| 4 | [Code highlighting and language picker](04-code-highlighting.md) | 1 | lowlight, highlight.js, Tiptap's lowlight extension | |
-| 5 | [Mermaid diagrams](05-mermaid.md) | 4 | mermaid | |
-| 6 | [Table of contents block](06-table-of-contents.md) | 4 | | |
-| 7 | [Command palette](07-command-palette.md) | | | |
-| 8 | [AI names and permissions](08-ai-permissions.md) | | | yes |
+| 1 | [No empty history records](01-empty-history.md) | | | yes |
+| 2 | ["All time" statistics](02-all-time-statistics.md) | | | |
+| 3 | [Code highlighting and language picker](03-code-highlighting.md) | 1 | lolight, highlight.js, Tiptap's lowlight extension | |
+| 4 | [Mermaid diagrams](05-mermaid.md) | 4 | mermaid | |
+| 5 | [Table of contents block](05-table-of-contents.md) | 4 | | |
+| 6 | [Command palette](06-command-palette.md) | | | |
+| 7 | [AI names and permissions](07-ai-permissions.md) | | | yes |
 
 Work in this order, one commit (or pull request) per plan. Plan 4 also rebuilds the print view, which
 5 and 6 rely on. Plans 7 and 8 are independent of the others.
