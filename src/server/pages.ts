@@ -475,7 +475,23 @@ export class PageService {
           AND updated_at > now() - ${MERGE_WINDOW}::interval
         RETURNING id
       `
-      if (merged.length) return
+      if (merged.length) {
+        // You ended where you started: a version without a change only clutters the history.
+        // Only an edit goes, never the create your first edits merge into. Refused saves never
+        // were the page's text, so the version before is the one before them.
+        await tx`
+          DELETE FROM page_versions v
+          WHERE v.id = ${merged[0]!.id} AND v.action = 'edit' AND EXISTS (
+            SELECT 1 FROM (
+              SELECT title, markdown FROM page_versions
+              WHERE page_id = ${page.id} AND id < v.id AND action <> 'conflict'
+              ORDER BY id DESC LIMIT 1
+            ) before
+            WHERE before.title = v.title AND before.markdown = v.markdown
+          )
+        `
+        return
+      }
     }
     await tx`
       INSERT INTO page_versions (page_id, rev, title, markdown, author, author_kind, action)

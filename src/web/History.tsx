@@ -40,7 +40,10 @@ export function History({ page }: { page: Page }) {
 
   const index = versions?.findIndex(v => v.id === selected) ?? -1
   const version = index >= 0 ? versions![index]! : null
-  const previous = index >= 0 ? versions![index + 1] : undefined
+  // A refused save never was the page's text, so nothing is compared with it. A refused save
+  // itself is compared with the version that won, which shows what you lost.
+  const previous =
+    index >= 0 ? versions!.slice(index + 1).find(v => v.action !== 'conflict') : undefined
 
   // Load the texts the diff needs.
   useEffect(() => {
@@ -150,11 +153,7 @@ export function History({ page }: { page: Page }) {
                   before={base}
                   after={current}
                   reverse={against === 'current'}
-                  empty={
-                    against === 'current'
-                      ? 'This version is the same as the page now.'
-                      : 'No changes to the text.'
-                  }
+                  empty={emptyText(version, current, against)}
                 />
               ) : (
                 <p className="muted">Loading…</p>
@@ -168,6 +167,14 @@ export function History({ page }: { page: Page }) {
 }
 
 type Text = { title: string; markdown: string }
+
+/** What an empty diff means depends on what was compared. */
+function emptyText(version: VersionSummary, text: Text, against: 'previous' | 'current'): string {
+  if (against === 'current') return 'This version is the same as the page now.'
+  if (version.action === 'create' && !text.markdown) return 'Created as an empty page.'
+  if (version.action === 'restore') return 'Same text as the version before.'
+  return 'No changes to the text.'
+}
 
 /** A line diff with long unchanged stretches folded. `reverse` shows the version as the old side. */
 function Diff({

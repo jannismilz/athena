@@ -214,6 +214,87 @@ describe('saving', () => {
     ])
   })
 
+  describe('edits that cancel out leave no version', () => {
+    const history = async (pageId: number) =>
+      (await pages.listVersions(pageId)).map(v => `${v.author}:${v.action}`)
+
+    test('adding and removing text after an AI created the page', async () => {
+      const page = await pages.createPage(
+        { spaceId: work.id, title: 'Undo', markdown: 'base\n' },
+        CLAUDE,
+      )
+      let rev = (await pages.savePage(page.id, { markdown: 'base x\n', baseRev: 1 }, OWNER)).rev
+      rev = (await pages.savePage(page.id, { markdown: 'base\n', baseRev: rev }, OWNER)).rev
+      expect(rev).toBe(3)
+      expect(await history(page.id)).toEqual(['Claude:create'])
+    })
+
+    test('changing the title and back', async () => {
+      const page = await pages.createPage({ spaceId: work.id, title: 'Name' }, CLAUDE)
+      let rev = (await pages.savePage(page.id, { title: 'Renamed', baseRev: 1 }, OWNER)).rev
+      rev = (await pages.savePage(page.id, { title: 'Name', baseRev: rev }, OWNER)).rev
+      expect(rev).toBe(3)
+      expect(await history(page.id)).toEqual(['Claude:create'])
+    })
+
+    test('your own new page, edited and emptied again, keeps its create version', async () => {
+      const page = await pages.createPage({ spaceId: work.id, title: 'Mine' }, OWNER)
+      let rev = (await pages.savePage(page.id, { markdown: 'x\n', baseRev: 1 }, OWNER)).rev
+      rev = (await pages.savePage(page.id, { markdown: '', baseRev: rev }, OWNER)).rev
+      const versions = await pages.listVersions(page.id)
+      expect(versions.map(v => v.action)).toEqual(['create'])
+      expect((await pages.getVersion(versions[0]!.id)).markdown).toBe('')
+      expect(versions[0]!.rev).toBe(rev)
+    })
+
+    test("after an AI's edit, the AI's version stays the newest", async () => {
+      const page = await pages.createPage({ spaceId: work.id, title: 'After AI' }, OWNER)
+      let rev = (await pages.savePage(page.id, { markdown: 'ai\n', baseRev: 1 }, CLAUDE)).rev
+      rev = (await pages.savePage(page.id, { markdown: 'ai me\n', baseRev: rev }, OWNER)).rev
+      await pages.savePage(page.id, { markdown: 'ai\n', baseRev: rev }, OWNER)
+      expect(await history(page.id)).toEqual(['Claude:edit', 'You:create'])
+    })
+
+    test('after a dropped version, your next edit is recorded again', async () => {
+      const page = await pages.createPage(
+        { spaceId: work.id, title: 'Again', markdown: 'a\n' },
+        CLAUDE,
+      )
+      let rev = (await pages.savePage(page.id, { markdown: 'ab\n', baseRev: 1 }, OWNER)).rev
+      rev = (await pages.savePage(page.id, { markdown: 'a\n', baseRev: rev }, OWNER)).rev
+      rev = (await pages.savePage(page.id, { markdown: 'ac\n', baseRev: rev }, OWNER)).rev
+      const versions = await pages.listVersions(page.id)
+      expect(versions.map(v => `${v.author}:${v.action}`)).toEqual(['You:edit', 'Claude:create'])
+      expect((await pages.getVersion(versions[0]!.id)).markdown).toBe('ac\n')
+      expect(versions[0]!.rev).toBe(rev)
+    })
+
+    test('a conflict followed by Keep mine keeps both records', async () => {
+      const page = await pages.createPage({ spaceId: work.id, title: 'Keep' }, OWNER)
+      const ai = await pages.savePage(page.id, { markdown: 'theirs\n', baseRev: 1 }, CLAUDE)
+      await expect(
+        pages.savePage(page.id, { markdown: 'mine\n', baseRev: 1 }, OWNER),
+      ).rejects.toBeInstanceOf(ConflictError)
+      await pages.savePage(page.id, { markdown: 'mine\n', baseRev: ai.rev }, OWNER)
+      expect(await history(page.id)).toEqual([
+        'You:edit',
+        'You:conflict',
+        'Claude:edit',
+        'You:create',
+      ])
+    })
+
+    test('an AI that adds and removes text leaves both versions', async () => {
+      const page = await pages.createPage(
+        { spaceId: work.id, title: 'AI undo', markdown: 'a\n' },
+        CLAUDE,
+      )
+      const rev = (await pages.savePage(page.id, { markdown: 'ab\n', baseRev: 1 }, CLAUDE)).rev
+      await pages.savePage(page.id, { markdown: 'a\n', baseRev: rev }, CLAUDE)
+      expect(await history(page.id)).toEqual(['Claude:edit', 'Claude:edit', 'Claude:create'])
+    })
+  })
+
   test('restoring a version adds a new version', async () => {
     const page = await pages.createPage(
       { spaceId: work.id, title: 'Restore', markdown: 'old\n' },

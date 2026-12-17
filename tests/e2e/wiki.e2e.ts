@@ -58,6 +58,13 @@ test('an AI write during typing offers Keep mine and Load theirs', async ({ page
   // Theirs stays in the history, and so does the refused save.
   const versions = await api<{ action: string }[]>(page, 'GET', `/pages/${created.id}/versions`)
   expect(versions.map(v => v.action)).toContain('conflict')
+
+  // Keep mine is compared with their text, not with the refused save of the same words.
+  await page.goto(`/p/${created.path}?view=history`)
+  const diff = page.locator('.history-diff')
+  await expect(diff.locator('.line.add')).toContainText(['Shared start. My words.'])
+  await expect(diff.locator('.line.del')).toContainText(['Shared start. Their words.'])
+  await expect(diff).not.toContainText('No changes to the text.')
 })
 
 test('Load theirs replaces the text on screen', async ({ page }) => {

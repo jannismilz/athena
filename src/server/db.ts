@@ -14,6 +14,22 @@ export function connect(url: string, max = 10): Sql {
 }
 
 /**
+ * Deletes edits whose title and text equal the version before them, which stays,
+ * so no text is lost. Refused saves are skipped: they never were the page's text.
+ * Exported so the test runs the statement that ships.
+ */
+export const DROP_EMPTY_EDITS = `
+  DELETE FROM page_versions USING (
+    SELECT id, title, markdown,
+           lag(title) OVER w AS old_title, lag(markdown) OVER w AS old_markdown
+    FROM page_versions WHERE action <> 'conflict'
+    WINDOW w AS (PARTITION BY page_id ORDER BY id)
+  ) v
+  WHERE page_versions.id = v.id AND page_versions.action = 'edit'
+    AND v.title = v.old_title AND v.markdown = v.old_markdown;
+`
+
+/**
  * Ordered migrations, applied once each and recorded in `schema_migrations`.
  * Never edit one that has shipped: add a new one.
  */
@@ -163,6 +179,11 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
       -- Shown in the settings next to each connected AI.
       ALTER TABLE oauth_clients ADD COLUMN last_used_at timestamptz;
     `,
+  },
+  {
+    // Empty edits recorded before PageService.write learned to drop them.
+    name: '003_drop_empty_edits',
+    sql: DROP_EMPTY_EDITS,
   },
 ]
 

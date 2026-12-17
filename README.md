@@ -100,8 +100,9 @@ revoking a client locks it out at once.
   not save over it. You choose **Keep mine** or **Load theirs**, and both texts
   stay in the history.
 - **History** merges your edits into one version until you pause for ten
-  minutes. Every AI write is its own version. Open it from the page menu to see
-  a diff and restore any version.
+  minutes. Edits that cancel each other out leave no version. Every AI write is
+  its own version. Open it from the page menu to see a diff and restore any
+  version.
 - **Addresses** come from titles (`Größe` becomes `groesse`) and change when you
   leave the title field. Old addresses keep working after a rename or a move,
   subpages included.
