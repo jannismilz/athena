@@ -4,7 +4,7 @@ import { embeddingsFor } from './embeddings.ts'
 import { startFakeEmbeddings } from './fake-embeddings.ts'
 import { indexPending, syncModel } from './indexer.ts'
 import { type Actor, OWNER, PageService, type Space } from './pages.ts'
-import { indexStatus, searchPages, searchRoutes } from './search.ts'
+import { closeEnough, indexStatus, searchPages, searchRoutes, thresholdsFor } from './search.ts'
 import type { Services } from './services.ts'
 import { testDatabase } from './testing.ts'
 
@@ -19,6 +19,8 @@ const services = {
     WIKI_PASSWORD: 'correct horse battery staple',
     DATABASE_URL: 'postgres://unused',
     EMBEDDINGS_URL: fake.url,
+    // The fake scores on its own scale, so the e5 thresholds must not apply.
+    EMBEDDINGS_MODEL: 'test/fake-embeddings',
   }),
   sql,
   pages,
@@ -180,7 +182,19 @@ test('indexStatus counts live pages, pending pages and chunks', async () => {
     pages: before.pages + 1,
     pendingPages: before.pendingPages + 1,
     indexedPages: before.indexedPages,
-    model: 'intfloat/multilingual-e5-small',
+    model: 'test/fake-embeddings',
   })
   expect(after.chunks).toBeGreaterThan(0)
+})
+
+test('e5 results keep only passages close to the best one, other models keep all', () => {
+  const e5 = thresholdsFor('intfloat/multilingual-e5-small')
+  // A real match well ahead of the rest.
+  expect(closeEnough([0.88, 0.8, 0.79], e5)).toBe(1)
+  // Two close matches, then noise below the floor.
+  expect(closeEnough([0.83, 0.81, 0.77], e5)).toBe(2)
+  // Nothing close at all.
+  expect(closeEnough([0.76, 0.75], e5)).toBe(0)
+  expect(closeEnough([0.3, 0.1], thresholdsFor('nomic-embed-text'))).toBe(2)
+  expect(closeEnough([], e5)).toBe(0)
 })

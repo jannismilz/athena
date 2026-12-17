@@ -6,7 +6,7 @@
 
 import { Hono } from 'hono'
 import type { Sql } from './db.ts'
-import { POOR_SIMILARITY } from './search.ts'
+import { type Thresholds, thresholdsFor } from './search.ts'
 import type { Services } from './services.ts'
 
 const WRITE_TOOLS = [
@@ -65,7 +65,14 @@ const iso = (value: unknown): string =>
 /** Words in the live pages, counted in Postgres so no page text leaves the database. */
 const WORDS = `regexp_count(p.markdown, '\\S+')`
 
-export async function collectStats(sql: Sql, days = 30, staleDays = 180): Promise<Stats> {
+export async function collectStats(
+  sql: Sql,
+  thresholds: Thresholds | null,
+  days = 30,
+  staleDays = 180,
+): Promise<Stats> {
+  // Without thresholds for the model, a search without a keyword hit counts as poor.
+  const poor = thresholds?.poor ?? 2
   const since = new Date(Date.now() - days * DAY_MS)
   const staleBefore = new Date(Date.now() - staleDays * DAY_MS)
   const pageRow = (r: Record<string, unknown>): PageRow => ({
@@ -140,7 +147,7 @@ export async function collectStats(sql: Sql, days = 30, staleDays = 180): Promis
       SELECT query, count(*)::int AS n, max(ts) AS last_seen FROM events
       WHERE ts >= ${since} AND coalesce(query, '') <> '' AND ok
         AND coalesce(keyword_hits, 0) = 0
-        AND coalesce(best_similarity, 0) < ${POOR_SIMILARITY}
+        AND coalesce(best_similarity, 0) < ${poor}
       GROUP BY 1 ORDER BY 2 DESC, 3 DESC LIMIT 10
     `,
     sql.unsafe(
@@ -233,7 +240,8 @@ export function statsRoutes(services: Services): Hono {
   const app = new Hono()
   app.get('/stats', async c => {
     const days = Math.min(Math.max(Number(c.req.query('days') ?? 30) || 30, 1), 365)
-    return c.json(await collectStats(services.sql, days))
+    const thresholds = thresholdsFor(services.config.EMBEDDINGS_MODEL)
+    return c.json(await collectStats(services.sql, thresholds, days))
   })
   return app
 }

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { recordEvent } from './events.ts'
 import { OWNER, PageService } from './pages.ts'
+import { thresholdsFor } from './search.ts'
 import { collectStats, fillDays } from './stats.ts'
 import { testDatabase } from './testing.ts'
 
@@ -33,8 +34,23 @@ test('statistics describe the wiki, the AI calls and poor searches', async () =>
     bestSimilarity: 0.9,
   })
   await recordEvent(sql, { actor: 'Claude', tool: 'get_page', ok: false, error: 'No page' })
+  // Found by meaning only: poor below 0.82 with e5, always poor for other models.
+  await recordEvent(sql, {
+    actor: 'You',
+    tool: 'search',
+    query: 'tax',
+    keywordHits: 0,
+    bestSimilarity: 0.81,
+  })
+  await recordEvent(sql, {
+    actor: 'You',
+    tool: 'search',
+    query: 'boiler',
+    keywordHits: 0,
+    bestSimilarity: 0.85,
+  })
 
-  const stats = await collectStats(sql)
+  const stats = await collectStats(sql, thresholdsFor('intfloat/multilingual-e5-small'))
   expect(stats.totals).toMatchObject({ spaces: 1, pages: 2, words: 4, files: 1, fileBytes: 3 })
   expect(stats.byActor).toEqual([
     { label: 'Claude', value: 3 },
@@ -42,8 +58,10 @@ test('statistics describe the wiki, the AI calls and poor searches', async () =>
   ])
   expect(stats.writeCalls).toBe(1)
   expect(stats.readCalls).toBe(3)
-  expect(stats.poorQueries.map(q => q.query)).toEqual(['vpn'])
-  expect(stats.topQueries).toHaveLength(2)
+  expect(stats.poorQueries.map(q => q.query).sort()).toEqual(['tax', 'vpn'])
+  const otherModel = await collectStats(sql, null)
+  expect(otherModel.poorQueries.map(q => q.query).sort()).toEqual(['boiler', 'tax', 'vpn'])
+  expect(stats.topQueries).toHaveLength(4)
   expect(stats.largest[0]?.path).toBe('work/servers/dns')
   expect(stats.pagesPerSpace).toEqual([{ label: 'Work', value: 2 }])
   expect(stats.index.pendingPages).toBe(2)

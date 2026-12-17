@@ -145,6 +145,12 @@ merged by reciprocal rank fusion. The indexer runs inside the wiki process. It
 picks up an AI write at once and your edits after ten quiet seconds, so a change
 is searchable within about 15 seconds.
 
+Search by meaning always has a nearest page, however unrelated, so with the
+default model a passage must score at least 0.78 and be within 0.05 of the best
+one to count. Statistics list a search as one that found nothing when no page
+had all its words and the best passage stayed below 0.82. These values were
+measured for `multilingual-e5-small`; other models skip them.
+
 If TEI is down, saving and keyword search keep working, and the indexer catches
 up once it is back. Changing `EMBEDDINGS_MODEL` re-indexes every page.
 

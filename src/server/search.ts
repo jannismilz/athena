@@ -35,16 +35,47 @@ export type SearchResult = {
   bestSimilarity: number | null
 }
 
-/**
- * Best vector similarity below which a search counts as poor.
- *
- * multilingual-e5-small was trained with a low softmax temperature, so its
- * cosine similarities bunch between about 0.7 and 1.0 and even an unrelated
- * passage scores above 0.7 (the model card says so). With the query/passage
- * prefixes, a passage that answers the query typically scores 0.82 to 0.9 and
- * unrelated text 0.72 to 0.78. 0.8 sits in the gap.
+/*
+ * Thresholds for multilingual-e5-small, measured with the real model on German
+ * and English pages. Its cosine similarities bunch between 0.7 and 0.9: pages
+ * that answer a question scored 0.80 to 0.90, the best page for an unrelated
+ * question up to 0.81, and pages that did not match 0.76 on average. No single
+ * value separates the two, so results are cut in two steps and the statistics
+ * use a stricter line than the results do.
  */
-export const POOR_SIMILARITY = 0.8
+
+export type Thresholds = {
+  /** Passages below this never show up as results: clear noise. */
+  min: number
+  /** Passages further than this below the best one are the tail of the list. */
+  margin: number
+  /**
+   * A search whose best passage stays below this counts as one that found
+   * nothing. Strict on purpose: a weak real match listed there costs a glance,
+   * a missing page never listed there is never written.
+   */
+  poor: number
+}
+
+const E5: Thresholds = { min: 0.78, margin: 0.05, poor: 0.82 }
+
+/**
+ * Thresholds for the configured model. Other models score on other scales, so
+ * they get none: every nearest passage takes part, as in v1, and only searches
+ * without a keyword hit count as poor.
+ */
+export function thresholdsFor(model: string): Thresholds | null {
+  return /e5/i.test(model) ? E5 : null
+}
+
+/** How many of the passages, nearest first, are close enough to show. */
+export function closeEnough(similarities: number[], thresholds: Thresholds | null): number {
+  const best = similarities[0]
+  if (!thresholds || best === undefined) return similarities.length
+  const floor = Math.max(thresholds.min, best - thresholds.margin)
+  const index = similarities.findIndex(similarity => similarity < floor)
+  return index === -1 ? similarities.length : index
+}
 
 /** RRF damping constant, the value from Cormack et al. that v1 used. */
 const RRF_K = 60
@@ -169,9 +200,15 @@ async function vectorSearch(
     ORDER BY c.embedding <=> ${vector}::vector
     LIMIT ${size * 4}
   `
+  // Nearest neighbours always exist, however unrelated. v1 merged them all in.
+  const similarities = rows.map(row => Number(row.similarity))
+  const close = rows.slice(
+    0,
+    closeEnough(similarities, thresholdsFor(services.config.EMBEDDINGS_MODEL)),
+  )
   const ranked: Ranked[] = []
   const seen = new Set<number>()
-  for (const row of rows) {
+  for (const row of close) {
     if (seen.has(row.page_id) || ranked.length >= size) continue
     seen.add(row.page_id)
     ranked.push({
@@ -182,7 +219,7 @@ async function vectorSearch(
       snippet: clip(row.content),
     })
   }
-  return { ranked, bestSimilarity: rows[0] ? Number(rows[0].similarity) : null }
+  return { ranked, bestSimilarity: similarities[0] ?? null }
 }
 
 function clip(text: string): string {
