@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { recordEvent } from './events.ts'
 import { OWNER, PageService } from './pages.ts'
 import { thresholdsFor } from './search.ts'
-import { collectStats, fillDays } from './stats.ts'
+import { collectStats, fillDays, fillMonths } from './stats.ts'
 import { testDatabase } from './testing.ts'
 
 const sql = await testDatabase()
@@ -66,8 +66,69 @@ test('statistics describe the wiki, the AI calls and poor searches', async () =>
   expect(stats.pagesPerSpace).toEqual([{ label: 'Work', value: 2 }])
   expect(stats.index.pendingPages).toBe(2)
   expect(stats.failures).toHaveLength(1)
-  expect(stats.callsPerDay).toHaveLength(30)
-  expect(stats.callsPerDay.at(-1)?.value).toBe(4)
+  expect(stats.calls.bucket).toBe('day')
+  expect(stats.calls.points).toHaveLength(30)
+  expect(stats.calls.points.at(-1)?.value).toBe(4)
+})
+
+const DAY_MS = 86_400_000
+
+/** `recordEvent` always uses now, so old events go in with their own timestamp. */
+async function eventAt(ago: number, tool = 'get_page', actor = 'Claude', query?: string) {
+  const ts = new Date(Date.now() - ago)
+  await sql`INSERT INTO events (ts, actor, tool, query) VALUES (${ts}, ${actor}, ${tool}, ${query ?? null})`
+}
+
+test('all time without any AI calls has no points', async () => {
+  await sql`DELETE FROM events`
+  const stats = await collectStats(sql, null, null)
+  expect(stats.days).toBeNull()
+  expect(stats.calls).toEqual({ bucket: 'day', points: [] })
+  expect(stats.byTool).toEqual([])
+})
+
+test('all time starts at the first AI call', async () => {
+  await sql`DELETE FROM events`
+  await eventAt(10 * DAY_MS)
+  await eventAt(0)
+  const stats = await collectStats(sql, null, null)
+  expect(stats.calls.bucket).toBe('day')
+  expect(stats.calls.points).toHaveLength(11)
+  expect(stats.calls.points[0]?.value).toBe(1)
+  expect(stats.calls.points.at(-1)?.value).toBe(1)
+})
+
+test('all time over years counts months, and the periods agree on old calls', async () => {
+  await sql`DELETE FROM events`
+  await eventAt(3 * 365 * DAY_MS, 'get_page', 'Old client')
+  await eventAt(400 * DAY_MS, 'update_page')
+  await eventAt(DAY_MS)
+  await eventAt(0)
+  // The owner searched before any AI did.
+  await eventAt(4 * 365 * DAY_MS, 'search', 'You', 'boiler')
+
+  const all = await collectStats(sql, null, null)
+  expect(all.calls.bucket).toBe('month')
+  expect(all.calls.points.length).toBeGreaterThanOrEqual(36)
+  expect(all.calls.points.length).toBeLessThanOrEqual(38)
+  expect(all.calls.points.every(p => p.date.endsWith('-01'))).toBe(true)
+  expect(all.calls.points.some(p => p.value === 0)).toBe(true)
+  expect(all.calls.points.reduce((sum, p) => sum + p.value, 0)).toBe(4)
+  expect(all.calls.points[0]?.value).toBe(1)
+  expect(all.byActor).toEqual([
+    { label: 'Claude', value: 3 },
+    { label: 'Old client', value: 1 },
+  ])
+  expect(all.writeCalls).toBe(1)
+  expect(all.topQueries.map(q => q.query)).toEqual(['boiler'])
+
+  const year = await collectStats(sql, null, 365)
+  expect(year.days).toBe(365)
+  expect(year.calls.bucket).toBe('day')
+  expect(year.calls.points).toHaveLength(365)
+  expect(year.byActor).toEqual([{ label: 'Claude', value: 2 }])
+  expect(year.byTool).toEqual([{ label: 'get_page', value: 2 }])
+  expect(year.topQueries).toEqual([])
 })
 
 test('days without calls count as zero', () => {
@@ -77,4 +138,19 @@ test('days without calls count as zero', () => {
     { date: '2026-12-15', value: 2 },
     { date: '2026-12-16', value: 0 },
   ])
+})
+
+test('months are filled from the first to the current one', () => {
+  const first = Date.parse('2025-11-30T23:00:00Z')
+  const now = Date.parse('2026-03-31T12:00:00Z')
+  expect(fillMonths([{ date: '2026-01-01', value: 5 }], first, now)).toEqual([
+    { date: '2025-11-01', value: 0 },
+    { date: '2025-12-01', value: 0 },
+    { date: '2026-01-01', value: 5 },
+    { date: '2026-02-01', value: 0 },
+    { date: '2026-03-01', value: 0 },
+  ])
+  // From the 31st across February: adding a month to a date would skip it.
+  const months = fillMonths([], Date.parse('2025-12-31T10:00:00Z'), now).map(p => p.date)
+  expect(months).toEqual(['2025-12-01', '2026-01-01', '2026-02-01', '2026-03-01'])
 })

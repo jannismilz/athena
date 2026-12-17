@@ -112,6 +112,8 @@ revoking a client locks it out at once.
   dark mode.
 - **Statistics** show what is in the wiki, which AI did what, searches that
   found nothing, the state of the search index, and how much space uploads use.
+  The AI calls, searches and failures cover the last 7, 30 or 90 days, the last
+  year, or all time; beyond a year the chart counts calls per month.
 
 Markdown is the only stored format. The browser and the server share one parser
 and one serializer, and the server normalizes every write with them. An AI's

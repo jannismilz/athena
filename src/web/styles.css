@@ -1417,6 +1417,10 @@ a.list-main:hover .list-title {
 .stats .plain-head {
   flex-wrap: wrap;
 }
+/* Five periods are wider than a phone: let them break onto a second row. */
+.stats .segmented {
+  flex-wrap: wrap;
+}
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

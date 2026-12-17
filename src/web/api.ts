@@ -143,7 +143,8 @@ export const api = {
   clients: () => get<ConnectedClient[]>('/ai/clients'),
   deleteClient: (id: string) => request<unknown>('DELETE', `/ai/clients/${encodeURIComponent(id)}`),
 
-  stats: (days = 30) => get<Stats>(`/stats?days=${days}`),
+  /** `null` asks for all time. */
+  stats: (days: number | null = 30) => get<Stats>(`/stats?days=${days ?? 'all'}`),
 
   search: (q: string, signal?: AbortSignal) =>
     get<SearchHit[]>(`/search?q=${encodeURIComponent(q)}&limit=20`, signal),

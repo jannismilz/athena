@@ -12,7 +12,13 @@ type Bar = Data['byTool'][number]
 type QueryRow = Data['topQueries'][number]
 type PageRow = Data['largest'][number]
 
-const RANGES = [7, 30, 90, 365]
+const RANGES: Array<{ days: number | null; label: string }> = [
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 365, label: '1 year' },
+  { days: null, label: 'All time' },
+]
 const number = new Intl.NumberFormat()
 const n = (value: number) => number.format(value)
 
@@ -28,7 +34,7 @@ function bytes(value: number): string {
 }
 
 export function Stats() {
-  const [days, setDays] = useState(30)
+  const [days, setDays] = useState<number | null>(30)
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState('')
 
@@ -57,12 +63,12 @@ export function Stats() {
           <legend className="visually-hidden">Period</legend>
           {RANGES.map(range => (
             <button
-              key={range}
+              key={range.label}
               type="button"
-              aria-pressed={days === range}
-              onClick={() => setDays(range)}
+              aria-pressed={days === range.days}
+              onClick={() => setDays(range.days)}
             >
-              {range === 365 ? '1 year' : `${range} days`}
+              {range.label}
             </button>
           ))}
         </fieldset>
@@ -77,7 +83,12 @@ export function Stats() {
 function Panels({ data }: { data: Data }) {
   const { totals, index } = data
   const calls = data.readCalls + data.writeCalls
-  const period = data.days === 365 ? 'the last year' : `the last ${data.days} days`
+  const period =
+    data.days === null
+      ? ', all time'
+      : data.days === 365
+        ? ' in the last year'
+        : ` in the last ${data.days} days`
   return (
     <>
       <div className="tiles">
@@ -104,8 +115,12 @@ function Panels({ data }: { data: Data }) {
       </div>
 
       <div className="panels">
-        <Card title="AI calls per day" note={`Tool calls from AI clients in ${period}.`} wide>
-          <Columns points={data.callsPerDay} />
+        <Card
+          title={`AI calls per ${data.calls.bucket}`}
+          note={`Tool calls from AI clients${period}.`}
+          wide
+        >
+          <Columns calls={data.calls} />
         </Card>
 
         <Card title="Calls by tool">
@@ -229,23 +244,30 @@ function Card({
   )
 }
 
-/** A column per day, in SVG so it scales with the card. */
-function Columns({ points }: { points: Data['callsPerDay'] }) {
+/** A column per day or month, in SVG so it scales with the card. */
+function Columns({ calls }: { calls: Data['calls'] }) {
+  const { bucket, points } = calls
   const max = Math.max(...points.map(p => p.value), 0)
-  if (max === 0) return <p className="muted small">No AI calls in this period.</p>
+  if (points.length === 0 || max === 0) {
+    return <p className="muted small">No AI calls in this period.</p>
+  }
   const width = 720
   const height = 140
   const gap = points.length > 60 ? 0.5 : 2
   const column = width / points.length
-  const day = (date: string) =>
-    new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  // Local midnight, so the date does not slip to the day before west of UTC.
+  const label = (date: string) =>
+    new Date(`${date}T00:00:00`).toLocaleDateString(
+      undefined,
+      bucket === 'month' ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' },
+    )
   return (
     <figure className="columns">
       <svg
         viewBox={`0 0 ${width} ${height + 18}`}
         className="chart"
         role="img"
-        aria-label={`AI calls per day, at most ${max} on one day`}
+        aria-label={`AI calls per ${bucket}, at most ${max} in one ${bucket}`}
       >
         <line className="grid" x1="0" x2={width} y1="0.5" y2="0.5" />
         <text className="tick" x={width} y="-4" textAnchor="end">
@@ -255,7 +277,7 @@ function Columns({ points }: { points: Data['callsPerDay'] }) {
           const h = (point.value / max) * height
           return (
             <g key={point.date}>
-              <title>{`${day(point.date)}: ${n(point.value)} calls`}</title>
+              <title>{`${label(point.date)}: ${n(point.value)} calls`}</title>
               <rect className="hit" x={i * column} y="0" width={column} height={height} />
               <rect
                 className="mark"
@@ -270,10 +292,10 @@ function Columns({ points }: { points: Data['callsPerDay'] }) {
         })}
         <line className="axis" x1="0" x2={width} y1={height + 0.5} y2={height + 0.5} />
         <text className="tick" x="0" y={height + 14}>
-          {day(points[0]!.date)}
+          {label(points[0]!.date)}
         </text>
         <text className="tick" x={width} y={height + 14} textAnchor="end">
-          {day(points[points.length - 1]!.date)}
+          {label(points[points.length - 1]!.date)}
         </text>
       </svg>
     </figure>

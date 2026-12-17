@@ -155,3 +155,12 @@ test('the password must be at least 16 characters', () => {
     loadConfig({ PUBLIC_URL: ORIGIN, WIKI_PASSWORD: 'short', DATABASE_URL: 'postgres://x' }),
   ).toThrow(/WIKI_PASSWORD/)
 })
+
+test('statistics take a period of up to a year, or all time', async () => {
+  const days = async (query: string) =>
+    (await (await app.request(`/api/stats?days=${query}`, { headers: { cookie } })).json()).days
+  expect(await days('all')).toBeNull()
+  expect(await days('9999')).toBe(365)
+  expect(await days('x')).toBe(30)
+  expect(await days('7')).toBe(7)
+})

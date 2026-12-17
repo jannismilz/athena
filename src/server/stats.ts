@@ -27,9 +27,15 @@ const DAY_MS = 86_400_000
 export type Bar = { label: string; value: number }
 export type QueryRow = { query: string; count: number; lastSeen: string }
 export type PageRow = { path: string; title: string; updatedAt: string; words: number }
+export type CallPoint = { date: string; value: number }
+export type Bucket = 'day' | 'month'
+
+/** Past this many days, all time is drawn as months: a column per day stops being readable. */
+const MAX_DAY_COLUMNS = 366
 
 export type Stats = {
-  days: number
+  /** Null for all time. */
+  days: number | null
   totals: {
     spaces: number
     pages: number
@@ -39,7 +45,8 @@ export type Stats = {
     fileBytes: number
     databaseBytes: number
   }
-  callsPerDay: Array<{ date: string; value: number }>
+  /** AI calls over the period, in UTC. A month is named by its first day. */
+  calls: { bucket: Bucket; points: CallPoint[] }
   byTool: Bar[]
   byActor: Bar[]
   readCalls: number
@@ -65,16 +72,32 @@ const iso = (value: unknown): string =>
 /** Words in the live pages, counted in Postgres so no page text leaves the database. */
 const WORDS = `regexp_count(p.markdown, '\\S+')`
 
+/** Days from the UTC day of `first` to the UTC day of `now`, both included. */
+const daySpan = (first: number, now: number) =>
+  Math.max(Math.floor(now / DAY_MS) - Math.floor(first / DAY_MS) + 1, 1)
+
 export async function collectStats(
   sql: Sql,
   thresholds: Thresholds | null,
-  days = 30,
+  days: number | null = 30,
   staleDays = 180,
 ): Promise<Stats> {
   // Without thresholds for the model, a search without a keyword hit counts as poor.
   const poor = thresholds?.poor ?? 2
-  const since = new Date(Date.now() - days * DAY_MS)
-  const staleBefore = new Date(Date.now() - staleDays * DAY_MS)
+  const now = Date.now()
+  // All time starts the chart at the first AI call, so it has no empty start. Every other
+  // panel starts at the epoch: the owner's searches from before that call still count.
+  let firstCall: number | null = null
+  if (days === null) {
+    const [row] = await sql`SELECT min(ts) AS first FROM events WHERE tool <> 'search'`
+    firstCall = row?.first ? new Date(row.first as string | Date).getTime() : null
+  }
+  const since = days === null ? new Date(0) : new Date(now - days * DAY_MS)
+  const chartDays = days ?? (firstCall === null ? 0 : daySpan(firstCall, now))
+  const bucket: Bucket = chartDays > MAX_DAY_COLUMNS ? 'month' : 'day'
+  // From a fixed pair, never from the request.
+  const unit = bucket === 'month' ? 'month' : 'day'
+  const staleBefore = new Date(now - staleDays * DAY_MS)
   const pageRow = (r: Record<string, unknown>): PageRow => ({
     path: String(r.path),
     title: String(r.title),
@@ -122,7 +145,8 @@ export async function collectStats(
         pg_database_size(current_database())::bigint AS database_bytes
     `),
     sql`
-      SELECT to_char(date_trunc('day', ts), 'YYYY-MM-DD') AS date, count(*)::int AS n
+      SELECT to_char(date_trunc(${unit}, ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS date,
+             count(*)::int AS n
       FROM events WHERE ts >= ${since} AND tool <> 'search' GROUP BY 1 ORDER BY 1
     `,
     sql`
@@ -187,6 +211,8 @@ export async function collectStats(
     .reduce((sum, t) => sum + t.value, 0)
   const total = tools.reduce((sum, t) => sum + t.value, 0)
 
+  const points = perDay.map(r => ({ date: String(r.date), value: Number(r.n) }))
+
   return {
     days,
     totals: {
@@ -198,10 +224,13 @@ export async function collectStats(
       fileBytes: Number(totals?.file_bytes ?? 0),
       databaseBytes: Number(totals?.database_bytes ?? 0),
     },
-    callsPerDay: fillDays(
-      perDay.map(r => ({ date: String(r.date), value: Number(r.n) })),
-      days,
-    ),
+    calls: {
+      bucket,
+      points:
+        bucket === 'month' && firstCall !== null
+          ? fillMonths(points, firstCall, now)
+          : fillDays(points, chartDays, now),
+    },
     byTool: tools,
     byActor: bars(byActor),
     readCalls: total - writeCalls,
@@ -223,14 +252,29 @@ export async function collectStats(
 }
 
 /** A day without calls is a real zero, not a missing point. */
-export function fillDays(
-  points: Array<{ date: string; value: number }>,
-  days: number,
-  now = Date.now(),
-): Array<{ date: string; value: number }> {
+export function fillDays(points: CallPoint[], days: number, now = Date.now()): CallPoint[] {
   const known = new Map(points.map(p => [p.date, p.value]))
   return Array.from({ length: days }, (_, i) => {
     const date = new Date(now - (days - 1 - i) * DAY_MS).toISOString().slice(0, 10)
+    return { date, value: known.get(date) ?? 0 }
+  })
+}
+
+/** Every month from the one of `first` to the current one, named by its first day, in UTC. */
+export function fillMonths(points: CallPoint[], first: number, now = Date.now()): CallPoint[] {
+  const known = new Map(points.map(p => [p.date, p.value]))
+  const start = new Date(Math.min(first, now))
+  const end = new Date(now)
+  const count =
+    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+    end.getUTCMonth() -
+    start.getUTCMonth() +
+    1
+  return Array.from({ length: count }, (_, i) => {
+    // Date.UTC rolls month 12 over into the next year, and day 1 never overflows.
+    const date = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1))
+      .toISOString()
+      .slice(0, 10)
     return { date, value: known.get(date) ?? 0 }
   })
 }
@@ -239,7 +283,8 @@ export function fillDays(
 export function statsRoutes(services: Services): Hono {
   const app = new Hono()
   app.get('/stats', async c => {
-    const days = Math.min(Math.max(Number(c.req.query('days') ?? 30) || 30, 1), 365)
+    const raw = c.req.query('days')
+    const days = raw === 'all' ? null : Math.min(Math.max(Number(raw ?? 30) || 30, 1), 365)
     const thresholds = thresholdsFor(services.config.EMBEDDINGS_MODEL)
     return c.json(await collectStats(services.sql, thresholds, days))
   })
