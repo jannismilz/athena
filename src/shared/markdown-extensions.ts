@@ -169,6 +169,36 @@ export const RawInline = Mark.create({
   },
 })
 
+/**
+ * A table of contents, stored as `[TOC]` on a line of its own. The list is built from the headings
+ * when the page is shown, so editing a heading never changes this block.
+ */
+export const TableOfContents = Node.create({
+  name: 'tableOfContents',
+  group: 'block',
+  atom: true,
+  parseHTML() {
+    return [{ tag: 'nav[data-toc]' }]
+  },
+  renderHTML() {
+    return ['nav', { 'data-toc': '' }]
+  },
+  markdownTokenName: 'tableOfContents',
+  markdownTokenizer: {
+    name: 'tableOfContents',
+    level: 'block',
+    // Never interrupts a paragraph: only a block of its own counts.
+    start: () => -1,
+    tokenize: (src: string) => {
+      // Upper case only, so a sentence with `[toc]` stays text.
+      const match = /^ {0,3}\[TOC\][ \t]*(?:\n|$)/.exec(src)
+      return match ? { type: 'tableOfContents', raw: match[0] } : undefined
+    },
+  },
+  parseMarkdown: (_token, h) => h.createNode('tableOfContents'),
+  renderMarkdown: () => '[TOC]',
+})
+
 /** The text of a raw block token without the blank lines marked appends to it. */
 function rawSource(token: MarkdownToken): string {
   return (token.raw ?? token.text ?? '').replace(/\s+$/, '')
@@ -432,4 +462,5 @@ export const markdownExtensions: AnyExtension[] = [
   RawHtml,
   RawMarkdown,
   RawInline,
+  TableOfContents,
 ]

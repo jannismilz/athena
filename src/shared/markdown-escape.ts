@@ -107,6 +107,10 @@ export function escapeLineStarts(markdown: string): string {
       if (index === 0 && /^\[[ xX]\](?:[ \t]|$)/.test(line)) {
         return `\\${line}`
       }
+      // `[TOC]` alone on a line would become a table of contents.
+      if (/^\[TOC\]$/.test(line)) {
+        return `\\${line}`
+      }
       // `[label]: x` would become a link or footnote definition.
       if (/^\[[^\]]*\]:/.test(line)) {
         return `\\${line}`

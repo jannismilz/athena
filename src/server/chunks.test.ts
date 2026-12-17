@@ -91,4 +91,15 @@ describe('chunkMarkdown', () => {
     expect(chunkMarkdown('', 'T')).toEqual([])
     expect(chunkMarkdown('## Only a heading\n\n', 'T')).toEqual([])
   })
+
+  test('the table of contents marker is not content', () => {
+    const chunks = chunkMarkdown('[TOC]\n\n## A\n\nText.\n\n  [TOC]  \n\nMore.', 'T')
+    expect(chunks.map(c => c.content.replace(/\n+/g, ' '))).toEqual(['Text. More.'])
+    expect(chunkMarkdown('[TOC]\n', 'T')).toEqual([])
+  })
+
+  test('the marker in a code fence stays', () => {
+    const chunks = chunkMarkdown('```md\n[TOC]\n```', 'T')
+    expect(chunks.map(c => c.content)).toEqual(['```md\n[TOC]\n```'])
+  })
 })

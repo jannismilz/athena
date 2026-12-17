@@ -54,6 +54,8 @@ Writing:
     restore it from there.
   - A code block in the language mermaid (\`\`\`mermaid) is shown as a diagram:
     flowcharts, sequence diagrams, Gantt charts and the other Mermaid types.
+  - [TOC] on a line of its own shows a table of contents that updates itself.
+    Never write one by hand.
 
 Write plain Markdown. Do not add signatures or provenance notes: the history
 records who changed what and when.`

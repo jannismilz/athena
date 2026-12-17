@@ -19,6 +19,8 @@ export const MAX_CHUNK_CHARS = 1200
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+/** The table of contents marker: the page shows a list of its headings there, not content. */
+const TOC = /^ {0,3}\[TOC\][ \t]*$/
 
 export function chunkMarkdown(
   markdown: string,
@@ -51,6 +53,7 @@ export function chunkMarkdown(
       buffer.push(line)
       continue
     }
+    if (TOC.test(line)) continue
     const heading = HEADING.exec(line)
     if (heading) {
       flush()

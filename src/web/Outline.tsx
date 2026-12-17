@@ -2,40 +2,11 @@
 
 import type { Editor } from '@tiptap/core'
 import { useEffect, useState } from 'react'
-
-type Heading = { level: number; text: string; pos: number }
-
-function headings(editor: Editor): Heading[] {
-  const list: Heading[] = []
-  editor.state.doc.forEach((node, offset) => {
-    if (node.type.name === 'heading' && node.textContent.trim()) {
-      list.push({ level: Number(node.attrs.level), text: node.textContent, pos: offset })
-    }
-  })
-  return list
-}
-
-function headingElement(editor: Editor, pos: number): HTMLElement | null {
-  const dom = editor.view.nodeDOM(pos)
-  return dom instanceof HTMLElement ? dom : null
-}
+import { headingElement, scrollToHeading, useHeadings } from './headings.ts'
 
 export function Outline({ editor }: { editor: Editor }) {
-  const [list, setList] = useState<Heading[]>(() => headings(editor))
+  const list = useHeadings(editor)
   const [active, setActive] = useState<number | null>(null)
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const update = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => setList(headings(editor)), 250)
-    }
-    editor.on('update', update)
-    return () => {
-      clearTimeout(timer)
-      editor.off('update', update)
-    }
-  }, [editor])
 
   // The heading you are reading: the last one above the upper fifth of the window.
   useEffect(() => {
@@ -72,12 +43,7 @@ export function Outline({ editor }: { editor: Editor }) {
             <button
               type="button"
               className={heading.pos === active ? 'active' : ''}
-              onClick={() =>
-                headingElement(editor, heading.pos)?.scrollIntoView({
-                  behavior: 'smooth',
-                  block: 'start',
-                })
-              }
+              onClick={() => scrollToHeading(editor, heading.pos)}
             >
               {heading.text}
             </button>

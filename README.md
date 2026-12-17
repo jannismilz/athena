@@ -101,6 +101,11 @@ revoking a client locks it out at once.
   source with a live preview, and press Escape or **Done** to leave. Diagrams
   follow the theme and appear in the PDF. See
   [Mermaid's syntax](https://mermaid.js.org/intro/syntax-reference.html).
+- **Table of contents.** Type `/toc` for a block that lists the page's headings
+  and jumps to one on click. It follows the headings as you type and appears in
+  the PDF. The page stores only the marker `[TOC]` on a line of its own, so
+  renaming a heading changes nothing else in the history. Write `\[TOC]` for
+  the literal text.
 - **Saving** is automatic, one second after you stop typing and every five
   seconds while you type. Unsaved text also stays in the browser until it is
   saved.

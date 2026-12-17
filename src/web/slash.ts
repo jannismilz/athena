@@ -11,6 +11,8 @@ export type SlashItem = {
   title: string
   hint: string
   keywords: string
+  /** Whether the item fits where the cursor is. Without it, it fits everywhere. */
+  when?: (editor: Editor) => boolean
   run: (editor: Editor, range: Range) => void
 }
 
@@ -72,6 +74,16 @@ export function slashItems(pickImage: (editor: Editor) => void): SlashItem[] {
     ),
     block('Divider', 'A horizontal line', 'hr rule separator', c => c.setHorizontalRule()),
     {
+      title: 'Table of contents',
+      hint: 'Links to the headings of this page',
+      keywords: 'toc contents outline',
+      // Only directly in the page: in a table cell the marker would read back as plain text,
+      // and in a list or quote it would be out of place.
+      when: editor => editor.state.selection.$from.depth === 1,
+      run: (editor, range) =>
+        editor.chain().focus().deleteRange(range).insertContent({ type: 'tableOfContents' }).run(),
+    },
+    {
       title: 'Image',
       hint: 'Upload a picture',
       keywords: 'picture photo upload file',
@@ -100,7 +112,11 @@ export function createSlash(items: SlashItem[], listener: SlashListener) {
           char: '/',
           // Not inside code, where a slash is just a slash.
           allow: ({ editor }) => !editor.isActive('codeBlock') && !editor.isActive('code'),
-          items: ({ query }) => filterItems(items, query),
+          items: ({ query, editor }) =>
+            filterItems(
+              items.filter(item => item.when?.(editor) ?? true),
+              query,
+            ),
           command: ({ editor, range, props }) => props.run(editor, range),
           render: () => {
             const show = (props: {

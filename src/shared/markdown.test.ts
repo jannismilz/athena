@@ -209,6 +209,56 @@ describe('specific normalizations', () => {
   })
 })
 
+/** How many table of contents blocks a doc has, at any depth. */
+function countToc(doc: JSONContent): number {
+  return (
+    (doc.type === 'tableOfContents' ? 1 : 0) +
+    (doc.content ?? []).reduce((sum, child) => sum + countToc(child), 0)
+  )
+}
+
+describe('table of contents', () => {
+  const cases: { name: string; in: string; out?: string; blocks: number }[] = [
+    { name: 'alone', in: '[TOC]\n', blocks: 1 },
+    { name: 'between paragraphs', in: 'a\n\n[TOC]\n\nb\n', blocks: 1 },
+    { name: 'in a quote', in: '> [TOC]\n', blocks: 1 },
+    { name: 'directly above text', in: '[TOC]\ntext\n', out: '[TOC]\n\ntext\n', blocks: 1 },
+    { name: 'directly below text', in: 'a\n[TOC]\n', out: 'a\n\\[TOC]\n', blocks: 0 },
+    { name: 'escaped', in: '\\[TOC]\n', blocks: 0 },
+    { name: 'lower case', in: '[toc]\n', blocks: 0 },
+    { name: 'in a sentence', in: '[TOC] is a thing\n', blocks: 0 },
+    { name: 'as link text', in: '[TOC](/p/x)\n', blocks: 0 },
+    { name: 'as code', in: '`[TOC]`\n', blocks: 0 },
+    { name: 'as a link definition', in: '[TOC]: https://x.y\n', blocks: 0 },
+    { name: 'in a fence', in: '```\n[TOC]\n```\n', blocks: 0 },
+  ]
+  for (const sample of cases) {
+    test(sample.name, () => {
+      const once = normalize(sample.in)
+      expect(once).toBe(sample.out ?? sample.in)
+      expect(normalize(once)).toBe(once)
+      const doc = parse(sample.in)
+      expectValidDoc(doc)
+      expect(countToc(doc)).toBe(sample.blocks)
+    })
+  }
+
+  test('a typed paragraph `[TOC]` stays text', () => {
+    const doc = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: '[TOC]' }] }],
+    }
+    const markdown = serialize(doc)
+    expect(markdown).toBe('\\[TOC]\n')
+    expect(normalize(markdown)).toBe(markdown)
+    expect(countToc(parse(markdown))).toBe(0)
+  })
+
+  test('the block is stored as the marker only', () => {
+    expect(serialize({ type: 'doc', content: [{ type: 'tableOfContents' }] })).toBe('[TOC]\n')
+  })
+})
+
 describe('guard', () => {
   test('throws when text would be lost', () => {
     expect(() => normalize('See [](https://example.com/hidden) here\n')).toThrow(NormalizeError)
@@ -339,6 +389,7 @@ function page(seed: number): string {
     () => `<!-- ${word()} -->`,
     () => `[^1]: ${sentence()}`,
     () => `[ref]: https://example.com/${word().replace(/\W/g, '')}`,
+    () => '[TOC]',
   ]
 
   const parts = Array.from({ length: 3 + r.int(10) }, () => r.pick(blocks)())
