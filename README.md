@@ -28,7 +28,7 @@ complete backup.
 | **Run it for real** | [Deploy to a server](#deploy-to-a-server) · [Backups](#backups) |
 | **Reference** | [Configuration](#configuration) · [Security](#security) · [Development](#development) |
 
-> **v2 starts empty.** Nothing migrates from v1 (the Wiki.js version, tag `v1`).
+> **v2 starts empty.** Nothing migrates from v1, the Wiki.js version on `main`.
 > v2 runs as the compose project `athena-v2` with its data in `../data-v2`, so it
 > can run next to v1 while you try it.
 
