@@ -16,6 +16,7 @@ import type {
 import type { SearchHit } from '../server/search.ts'
 import type { Stats } from '../server/stats.ts'
 import type { NamedToken } from '../server/tokens.ts'
+import type { Access } from '../shared/access.ts'
 
 export type {
   ConnectedClient,
@@ -89,6 +90,9 @@ export async function request<T>(
 const get = <T>(path: string, signal?: AbortSignal) =>
   request<T>('GET', path, undefined, { signal })
 
+/** The name and access of a token or an approved client. */
+export type AiLoginInput = { name: string; access: Access }
+
 export type UploadedFile = { id: string; name: string; mime: string; size: number; url: string }
 
 export const api = {
@@ -137,10 +141,14 @@ export const api = {
   },
 
   tokens: () => get<NamedToken[]>('/ai/tokens'),
-  createToken: (name: string) =>
-    request<NamedToken & { token: string }>('POST', '/ai/tokens', { name }),
+  createToken: (input: AiLoginInput) =>
+    request<NamedToken & { token: string }>('POST', '/ai/tokens', input),
+  updateToken: (id: number, change: Partial<AiLoginInput>) =>
+    request<NamedToken>('PATCH', `/ai/tokens/${id}`, change),
   deleteToken: (id: number) => request<unknown>('DELETE', `/ai/tokens/${id}`),
   clients: () => get<ConnectedClient[]>('/ai/clients'),
+  updateClient: (id: string, change: Partial<AiLoginInput>) =>
+    request<ConnectedClient>('PATCH', `/ai/clients/${encodeURIComponent(id)}`, change),
   deleteClient: (id: string) => request<unknown>('DELETE', `/ai/clients/${encodeURIComponent(id)}`),
 
   /** `null` asks for all time. */

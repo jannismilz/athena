@@ -1,9 +1,18 @@
 /** `/settings`: theme, AI access (named tokens and approved OAuth clients) and log out. */
 
 import { useCallback, useEffect, useState } from 'react'
-import { api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
+import { describeAccess } from '../shared/access.ts'
+import { AiLoginDialog } from './AiLoginDialog.tsx'
+import { type AiLoginInput, api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
 import { setTheme, useThemeSetting } from './theme.ts'
-import { confirm, copyText, fullTime, notify, prompt, timeAgo } from './ui.tsx'
+import { confirm, copyText, fullTime, notify, timeAgo } from './ui.tsx'
+import { useWorkspace } from './workspace.ts'
+
+/** The dialog that is open: a new token, or the login being edited. */
+type Editing =
+  | { kind: 'new' }
+  | { kind: 'token'; token: NamedToken }
+  | { kind: 'client'; client: ConnectedClient }
 
 export function Settings() {
   const theme = useThemeSetting()
@@ -46,6 +55,8 @@ export function Settings() {
 }
 
 function AiAccess() {
+  const { spaces } = useWorkspace()
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [tokens, setTokens] = useState<NamedToken[] | null>(null)
   const [clients, setClients] = useState<ConnectedClient[] | null>(null)
   const [error, setError] = useState('')
@@ -65,19 +76,20 @@ function AiAccess() {
     void load()
   }, [load])
 
-  const createToken = async () => {
-    const name = await prompt('New token', {
-      label: 'Name, shown in the history as the author (such as Cursor)',
-      action: 'Create',
-    })
-    if (!name) return
-    try {
-      const created = await api.createToken(name)
+  /** Errors are thrown on to the dialog, which shows them and stays open. */
+  const save = async (value: AiLoginInput) => {
+    if (editing?.kind === 'new') {
+      const created = await api.createToken(value)
       setSecret({ name: created.name, value: created.token })
-      await load()
-    } catch (e) {
-      notify(errorText(e), { error: true })
+    } else if (editing?.kind === 'token') {
+      await api.updateToken(editing.token.id, value)
+      notify('Saved')
+    } else if (editing?.kind === 'client') {
+      await api.updateClient(editing.client.id, value)
+      notify('Saved')
     }
+    setEditing(null)
+    await load()
   }
 
   const remove = async (
@@ -107,7 +119,8 @@ function AiAccess() {
       <p className="muted">
         AI clients connect to <code>{location.origin}/mcp</code>. Claude and other OAuth clients ask
         for your approval once. Others use a named token. Each one appears under its name in the
-        page history.
+        page history, and can read and write only the spaces you allow. A change applies to its next
+        call.
       </p>
       {error && <p className="error">{error}</p>}
 
@@ -130,7 +143,7 @@ function AiAccess() {
 
       <div className="sub-head">
         <h3>Tokens</h3>
-        <button type="button" className="button" onClick={createToken}>
+        <button type="button" className="button" onClick={() => setEditing({ kind: 'new' })}>
           New token
         </button>
       </div>
@@ -140,10 +153,19 @@ function AiAccess() {
           <li key={token.id} className="list-row">
             <div className="list-main">
               <span className="list-title">{token.name}</span>
+              <span className="list-detail">{describeAccess(token.access, spaces)}</span>
               <span className="list-detail">
                 created {fullTime(token.createdAt)} · {used(token.lastUsedAt)}
               </span>
             </div>
+            <button
+              type="button"
+              className="button"
+              aria-label={`Edit ${token.name}`}
+              onClick={() => setEditing({ kind: 'token', token })}
+            >
+              Edit
+            </button>
             <button
               type="button"
               className="button danger-quiet"
@@ -168,6 +190,7 @@ function AiAccess() {
           <li key={client.id} className="list-row">
             <div className="list-main">
               <span className="list-title">{client.name}</span>
+              <span className="list-detail">{describeAccess(client.access, spaces)}</span>
               <span className="list-detail">
                 {client.clientName && client.clientName !== client.name
                   ? `${client.clientName} · `
@@ -175,6 +198,14 @@ function AiAccess() {
                 approved {fullTime(client.approvedAt)} · {used(client.lastUsedAt)}
               </span>
             </div>
+            <button
+              type="button"
+              className="button"
+              aria-label={`Edit ${client.name}`}
+              onClick={() => setEditing({ kind: 'client', client })}
+            >
+              Edit
+            </button>
             <button
               type="button"
               className="button danger-quiet"
@@ -189,6 +220,27 @@ function AiAccess() {
           </li>
         ))}
       </ul>
+
+      {editing && (
+        <AiLoginDialog
+          title={
+            editing.kind === 'new'
+              ? 'New token'
+              : `Edit ${editing.kind === 'token' ? editing.token.name : editing.client.name}`
+          }
+          action={editing.kind === 'new' ? 'Create' : 'Save'}
+          spaces={spaces}
+          initial={
+            editing.kind === 'token'
+              ? editing.token
+              : editing.kind === 'client'
+                ? editing.client
+                : undefined
+          }
+          onSubmit={save}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </section>
   )
 }

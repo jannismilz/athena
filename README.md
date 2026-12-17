@@ -64,13 +64,14 @@ The MCP endpoint is `PUBLIC_URL` plus `/mcp`, for example
 `https://wiki.example.com/mcp`.
 
 **Claude.ai and other OAuth clients.** Add a custom connector with that URL.
-Claude opens Athena in your browser. Log in if you aren't already, then click
-**Allow**. Approved clients are listed under **Settings → AI access**, where you
-can revoke them.
+Claude opens Athena in your browser. Log in if you aren't already, give the AI a
+name, choose what it may read and write, and click **Allow**. Approved clients
+are listed under **Settings → AI access**, where you can change both or revoke
+them.
 
 **Cursor and other clients that send a token.** Create a named token under
-**Settings → AI access**. Athena shows the secret once. Send it as a bearer
-token:
+**Settings → AI access**, with the same choices. Athena shows the secret once.
+Send it as a bearer token:
 
 ```json
 {
@@ -83,9 +84,26 @@ token:
 }
 ```
 
-Every AI login has full access. The history names each change after the OAuth
-client or the token, never after something the AI typed. Deleting a token or
-revoking a client locks it out at once.
+**Names and permissions.** Each AI login has a name and an access level: one
+for all spaces, and exceptions per space.
+
+| Level | The AI can |
+|---|---|
+| No access | Nothing. The space does not exist for it |
+| Read | Search and read pages and their history |
+| Read and write | Also create, edit, move, restore versions and move pages to the trash |
+
+For example: read everything, write in Work, never see Private. New spaces use
+the level for all spaces, so only an AI with *Read and write* there can create
+spaces. Moving a page needs write access on both sides. Logins from before
+permissions existed keep full access.
+
+The history names each change after the login's name at the time, never after
+something the AI typed. A new name applies to the next change; older ones keep
+theirs. Two OAuth clients may share a name, since Claude registers again each
+time you reconnect it; token names are unique. A change to a login's name or
+access applies to its next call. Deleting a token or revoking a client locks it
+out at once.
 
 ## The wiki
 
@@ -127,7 +145,7 @@ revoking a client locks it out at once.
   leave the title field. Old addresses keep working after a rename or a move,
   subpages included.
 - **Trash.** Deleting a page sends it and its subpages to the trash. Only you
-  can empty it. AIs can delete, but not for good.
+  can empty it. AIs with write access can delete, but not for good.
 - **PDF.** Export from the page menu. The print view is always light, even in
   dark mode.
 - **Statistics** show what is in the wiki, which AI did what, searches that
@@ -330,6 +348,17 @@ with the dump; if you skip it, the indexer rebuilds it.
 - The server accepts writes from browsers only from its own origin.
 - OAuth clients register themselves but cannot do anything until you click
   **Allow**. Token secrets are stored as hashes.
+- What an AI may do belongs to its login, not to the OAuth scope, so a client
+  cannot ask for more than you gave it. Every request reads it again. A stored
+  value that cannot be read counts as no access, never as full access.
+- A space an AI has no access to does not exist for it: not in lists, search,
+  statistics or history, and a page there gives the same answer as a missing
+  page, also by an old address or its id. Its name is never mentioned to it,
+  except *Conversations* and *Inbox*, which the tools name themselves.
+- Two limits remain. If a page the AI can read links to a hidden page, the AI
+  sees that link's text and address, since they are part of the text it reads.
+  And what an AI has already read, it has read: removing access does not take
+  it back.
 - Uploads need a login. Only PNG, JPEG, GIF, WebP and AVIF, recognized by their
   bytes, display inline. Everything else, SVG included, downloads.
 - Raw HTML in pages shows as source and never runs. The app sends a strict

@@ -19,14 +19,20 @@ import { getCookie } from 'hono/cookie'
 import { cors } from 'hono/cors'
 import type postgres from 'postgres'
 import { z } from 'zod'
+import { type Access, FULL_ACCESS, LEVEL_LABELS, LEVELS } from '../shared/access.ts'
+import { checkAccess, cleanAiName, readAccess } from './access.ts'
 import { SESSION_COOKIE, secretsEqual } from './auth.ts'
 import type { Sql } from './db.ts'
 import { escapeHtml, htmlResponse, renderPage } from './html.ts'
-import { NotFoundError, OWNER } from './pages.ts'
+import { InvalidError, NotFoundError, OWNER, type Space } from './pages.ts'
 import type { Services } from './services.ts'
-import { hashSecret, randomSecret, touch } from './tokens.ts'
+import { type AiLogin, hashSecret, randomSecret, touch } from './tokens.ts'
 
-/** The one scope: full access. Advertised because some clients insist on asking for one. */
+/**
+ * The one scope. What a client may do is set per login on the approval page and
+ * in the settings, not by the scope, so a client cannot ask for more. Advertised
+ * because some clients insist on asking for one.
+ */
 const SCOPE = 'wiki'
 const ACCESS_TTL_SECONDS = 60 * 60
 /** A refresh token lives this long unused. Each refresh starts the clock again. */
@@ -59,6 +65,7 @@ export type ConnectedClient = {
   name: string
   /** What the client calls itself. */
   clientName: string | null
+  access: Access
   approvedAt: string
   lastUsedAt: string | null
 }
@@ -196,11 +203,17 @@ function withParams(target: string, params: Record<string, string | undefined>):
   return url.href
 }
 
-type ClientRow = { id: string; name: string; metadata: ClientMetadata; approved_at: Date | null }
+type ClientRow = {
+  id: string
+  name: string
+  metadata: ClientMetadata
+  access: unknown
+  approved_at: Date | null
+}
 
 async function getClient(sql: Sql, id: string): Promise<ClientRow | null> {
   const [row] =
-    await sql`SELECT id, name, metadata, approved_at FROM oauth_clients WHERE id = ${id}`
+    await sql`SELECT id, name, metadata, access, approved_at FROM oauth_clients WHERE id = ${id}`
   return (row as ClientRow | undefined) ?? null
 }
 
@@ -307,26 +320,124 @@ function errorPage(message: string, status = 400): Response {
   )
 }
 
-function consentPage(client: ClientRow, grant: Grant, signed: string): Response {
+/** What the approval form shows: the values to prefill, or what you entered. */
+type ConsentForm = { name: string; access: Access; error?: string }
+
+function levelOptions(selected: string, inherit?: string): string {
+  const options = inherit === undefined ? [] : [['', inherit]]
+  options.push(...LEVELS.map(level => [level, LEVEL_LABELS[level]]))
+  return options
+    .map(
+      ([value, label]) =>
+        `<option value="${value}"${value === selected ? ' selected' : ''}>${escapeHtml(label!)}</option>`,
+    )
+    .join('')
+}
+
+/**
+ * The approval page. It has no JavaScript, so the per-space choices are plain
+ * selects in a <details>, and a choice of "Same as above" sends no exception.
+ */
+function consentPage(
+  client: ClientRow,
+  grant: Grant,
+  signed: string,
+  spaces: Space[],
+  form: ConsentForm,
+  nameInUse: boolean,
+): Response {
   const target = new URL(grant.redirectUri)
   const shownName = client.metadata.client_name?.trim() || client.name
+  const exceptions = Object.keys(form.access.spaces).length > 0
+  const perSpace = spaces
+    .map(
+      space => `<label>${escapeHtml(space.name)}
+          <select name="space_${space.id}">${levelOptions(form.access.spaces[String(space.id)] ?? '', 'Same as above')}</select>
+        </label>`,
+    )
+    .join('')
   return htmlResponse(
     renderPage(
       'Connect an AI',
       `<h1>Connect an AI</h1>
-      <p>Allow <strong>${escapeHtml(shownName)}</strong> to read and write your wiki?</p>
-      <p>It returns to <code>${escapeHtml(target.origin + target.pathname)}</code>. Its changes
-      show as <strong>${escapeHtml(client.name)}</strong> in the history, and deleted pages go
-      to the trash. You can disconnect it in the settings.</p>
+      <p><strong>${escapeHtml(shownName)}</strong> asks to use your wiki. It returns to
+      <code>${escapeHtml(target.origin + target.pathname)}</code>.</p>
+      ${form.error ? `<p class="error" role="alert">${escapeHtml(form.error)}</p>` : ''}
       <form method="post" action="/authorize">
         <input type="hidden" name="grant" value="${escapeHtml(signed)}">
-        <div class="row">
-          <button type="submit" name="decision" value="deny" class="secondary">Deny</button>
-          <button type="submit" name="decision" value="allow" autofocus>Allow</button>
+        <label>Name in the history
+          <input name="name" value="${escapeHtml(form.name)}" required maxlength="60" autofocus>
+        </label>
+        ${
+          nameInUse
+            ? `<p class="note">Another AI is already called “${escapeHtml(form.name)}”. Both
+            write under this name unless you choose another one.</p>`
+            : ''
+        }
+        <label>Access to all spaces
+          <select name="default">${levelOptions(form.access.default)}</select>
+        </label>
+        ${
+          spaces.length
+            ? `<details${exceptions ? ' open' : ''}><summary>Set per space</summary>${perSpace}</details>`
+            : ''
+        }
+        <p>The name above is your choice: it does not prove which AI this is. Deleted pages go to
+        the trash. You can change all of this, or disconnect it, in the settings.</p>
+        <div class="row reverse">
+          <button type="submit" name="decision" value="allow">Allow</button>
+          <button type="submit" name="decision" value="deny" class="secondary" formnovalidate>Deny</button>
         </div>
       </form>`,
     ),
+    form.error ? 400 : 200,
   )
+}
+
+/**
+ * The name and access from the approval form. A missing or unknown level is an
+ * error, never full access.
+ */
+async function readConsentForm(
+  sql: Sql,
+  form: Record<string, unknown>,
+  spaces: Space[],
+): Promise<{ entered: ConsentForm; valid: AiLogin | null }> {
+  const name = typeof form.name === 'string' ? form.name : ''
+  const isLevel = (value: unknown): value is Access['default'] =>
+    typeof value === 'string' && (LEVELS as readonly string[]).includes(value)
+  const entered: ConsentForm = {
+    name,
+    access: { default: isLevel(form.default) ? form.default : 'write', spaces: {} },
+  }
+  let error: string | undefined
+  if (!isLevel(form.default)) error = 'Choose the access to all spaces.'
+  for (const space of spaces) {
+    const value = form[`space_${space.id}`]
+    if (value === undefined || value === '') continue
+    if (isLevel(value)) entered.access.spaces[String(space.id)] = value
+    else error = `Choose the access to ${space.name}.`
+  }
+  try {
+    const cleanName = cleanAiName(name)
+    if (error) throw new InvalidError(error)
+    return { entered, valid: { name: cleanName, access: await checkAccess(sql, entered.access) } }
+  } catch (caught) {
+    if (!(caught instanceof InvalidError)) throw caught
+    return { entered: { ...entered, error: caught.message }, valid: null }
+  }
+}
+
+/** Whether another approved client or a token already writes under this name. */
+async function nameInUse(sql: Sql, name: string, clientId: string): Promise<boolean> {
+  const [row] = await sql`
+    SELECT 1 FROM oauth_clients
+    WHERE approved_at IS NOT NULL AND id <> ${clientId} AND lower(name) = lower(${name})
+    UNION ALL
+    SELECT 1 FROM tokens WHERE lower(name) = lower(${name})
+    LIMIT 1
+  `
+  return Boolean(row)
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────
@@ -347,7 +458,7 @@ export function protectedResourceMetadataUrl(publicUrl: string): string {
 }
 
 export function oauthRoutes(services: Services): Hono {
-  const { sql, auth, config } = services
+  const { sql, auth, config, pages } = services
   const issuer = config.PUBLIC_URL
   const app = new Hono()
 
@@ -506,7 +617,19 @@ export function oauthRoutes(services: Services): Hono {
       resource,
       expires: Date.now() + CONSENT_TTL_MS,
     }
-    return consentPage(client, grant, signGrant(grant, getCookie(c, SESSION_COOKIE)!))
+    // A client approved before shows its current name and access.
+    const form: ConsentForm = {
+      name: client.name,
+      access: client.approved_at ? readAccess(client.access) : FULL_ACCESS,
+    }
+    return consentPage(
+      client,
+      grant,
+      signGrant(grant, getCookie(c, SESSION_COOKIE)!),
+      await pages.listSpaces(),
+      form,
+      await nameInUse(sql, form.name, client.id),
+    )
   })
 
   // Your click on Allow or Deny.
@@ -520,7 +643,8 @@ export function oauthRoutes(services: Services): Hono {
     }
     if (!auth.isLoggedIn(c)) return errorPage('Your login expired. Connect again from the AI.', 401)
     const form = await c.req.parseBody()
-    const grant = verifyGrant(String(form.grant ?? ''), getCookie(c, SESSION_COOKIE)!)
+    const signed = String(form.grant ?? '')
+    const grant = verifyGrant(signed, getCookie(c, SESSION_COOKIE)!)
     if (!grant) return errorPage('This approval page expired. Connect again from the AI.')
     const client = await getClient(sql, grant.clientId)
     if (!client || !redirectRegistered(grant.redirectUri, client.metadata.redirect_uris)) {
@@ -539,9 +663,27 @@ export function oauthRoutes(services: Services): Hono {
         303,
       )
     }
+    // The name and access come from your own form, so they need no signature.
+    const spaces = await pages.listSpaces()
+    const { entered, valid } = await readConsentForm(sql, form, spaces)
+    if (!valid) {
+      return consentPage(
+        client,
+        grant,
+        signed,
+        spaces,
+        entered,
+        await nameInUse(sql, entered.name, client.id),
+      )
+    }
     const code = randomSecret()
     await sql.begin(async tx => {
-      await tx`UPDATE oauth_clients SET approved_at = coalesce(approved_at, now()) WHERE id = ${client.id}`
+      await tx`
+        UPDATE oauth_clients
+        SET name = ${valid.name}, access = ${tx.json(valid.access)},
+            approved_at = coalesce(approved_at, now())
+        WHERE id = ${client.id}
+      `
       await tx`
         INSERT INTO oauth_tokens (hash, kind, client_id, data, expires_at)
         VALUES (${hashSecret(code)}, 'code', ${client.id},
@@ -636,31 +778,56 @@ export function oauthRoutes(services: Services): Hono {
 
 // ── Used by /mcp and the settings ─────────────────────────────────────────
 
-/** The author name for a valid access token, else null. */
-export async function verifyAccessToken(sql: Sql, token: string): Promise<string | null> {
+/** The author name and access for a valid access token, else null. */
+export async function verifyAccessToken(sql: Sql, token: string): Promise<AiLogin | null> {
   const [row] = await sql`
-    SELECT c.id, c.name, c.last_used_at
+    SELECT c.id, c.name, c.access, c.last_used_at
     FROM oauth_tokens t JOIN oauth_clients c ON c.id = t.client_id
     WHERE t.hash = ${hashSecret(token)} AND t.kind = 'access' AND t.expires_at > now()
       AND c.approved_at IS NOT NULL
   `
   if (!row) return null
   await touch(sql, 'oauth_clients', row.id, row.last_used_at)
-  return String(row.name)
+  return { name: String(row.name), access: readAccess(row.access) }
 }
 
 export async function listClients(sql: Sql): Promise<ConnectedClient[]> {
   const rows = await sql`
-    SELECT id, name, metadata, approved_at, last_used_at FROM oauth_clients
+    SELECT id, name, metadata, access, approved_at, last_used_at FROM oauth_clients
     WHERE approved_at IS NOT NULL ORDER BY approved_at
   `
-  return rows.map(row => ({
-    id: String(row.id),
-    name: String(row.name),
-    clientName: (row.metadata as ClientMetadata).client_name ?? null,
-    approvedAt: new Date(row.approved_at).toISOString(),
-    lastUsedAt: row.last_used_at ? new Date(row.last_used_at).toISOString() : null,
-  }))
+  return rows.map(toConnectedClient)
+}
+
+const toConnectedClient = (row: Record<string, unknown>): ConnectedClient => ({
+  id: String(row.id),
+  name: String(row.name),
+  clientName: (row.metadata as ClientMetadata).client_name ?? null,
+  access: readAccess(row.access),
+  approvedAt: new Date(String(row.approved_at)).toISOString(),
+  lastUsedAt: row.last_used_at ? new Date(String(row.last_used_at)).toISOString() : null,
+})
+
+/**
+ * Rename an approved client or change its access; it applies to its next call.
+ * Two clients may share a name: Claude registers again on every reconnect.
+ */
+export async function updateClient(
+  sql: Sql,
+  id: string,
+  change: { name?: unknown; access?: unknown },
+): Promise<ConnectedClient> {
+  const name = change.name === undefined ? undefined : cleanAiName(String(change.name))
+  const access = change.access === undefined ? undefined : await checkAccess(sql, change.access)
+  const [row] = await sql`
+    UPDATE oauth_clients
+    SET name = coalesce(${name ?? null}, name),
+        access = coalesce(${access ? sql.json(access) : null}::jsonb, access)
+    WHERE id = ${id} AND approved_at IS NOT NULL
+    RETURNING id, name, metadata, access, approved_at, last_used_at
+  `
+  if (!row) throw new NotFoundError(`No AI client with id ${id}.`)
+  return toConnectedClient(row)
 }
 
 /** Disconnect a client. Its tokens go with it; to come back it must register and be approved again. */

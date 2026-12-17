@@ -3,24 +3,21 @@
  *
  * Every tool goes through the page service, like the browser app, so
  * conflicts, history, old addresses and the trash behave the same for an AI
- * as for you. The author is the login's name, fixed before any tool runs.
+ * as for you. They reach it only through the login's GuardedWiki, so no tool
+ * can skip a permission check. The author is the login's name, fixed before
+ * any tool runs.
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { AccessError, type GuardedWiki } from './access.ts'
+import type { Config } from './config.ts'
+import type { Sql } from './db.ts'
 import { type EventInput, recordEvent } from './events.ts'
 import { errorMessage, log } from './log.ts'
-import {
-  type Actor,
-  ConflictError,
-  InvalidError,
-  NotFoundError,
-  type Page,
-  type Space,
-} from './pages.ts'
-import { indexStatus, searchPages } from './search.ts'
+import { type Actor, ConflictError, InvalidError, NotFoundError, type Page } from './pages.ts'
+import { indexStatus, type SearchResult } from './search.ts'
 import { appendToSection, headingTree } from './sections.ts'
-import type { Services } from './services.ts'
 import { slugify } from './slug.ts'
 
 export const INSTRUCTIONS = `Athena is a personal wiki you can read and write. Its owner reads what you
@@ -60,7 +57,39 @@ Writing:
 Write plain Markdown. Do not add signatures or provenance notes: the history
 records who changed what and when.`
 
-export type ToolContext = { services: Services; actor: Actor }
+/**
+ * The instructions, with a section on what this login may do when the owner
+ * limited it. Spaces it cannot read are never named.
+ */
+export function instructionsFor(wiki: GuardedWiki): string {
+  const writable = wiki.spacesBy('write')
+  const readOnly = wiki.spacesBy('read')
+  if (!readOnly.length && wiki.canCreateSpaces) return INSTRUCTIONS
+  const names = (spaces: Array<{ name: string }>) => spaces.map(s => `"${s.name}"`).join(', ')
+  const lines = ['Your access is limited by the owner:']
+  if (writable.length) lines.push(`  - You can read and write in: ${names(writable)}.`)
+  if (readOnly.length) lines.push(`  - You can only read: ${names(readOnly)}.`)
+  if (!wiki.canWriteSomewhere)
+    lines.push('  - You cannot change anything; the writing tools are off.')
+  else if (!wiki.canCreateSpaces) lines.push('  - You cannot create spaces.')
+  lines.push(
+    'If a task needs more, tell the owner: they can change it in Athena under',
+    'Settings → AI access.',
+  )
+  return `${INSTRUCTIONS}\n\n${lines.join('\n')}`
+}
+
+/**
+ * What the tools work with. There is no page service here to call by mistake:
+ * pages are reached through `wiki`, and `search` is bound to what it can read.
+ */
+export type ToolContext = {
+  config: Config
+  sql: Sql
+  search: (query: string, limit: number) => Promise<SearchResult>
+  wiki: GuardedWiki
+  actor: Actor
+}
 
 /** What a tool adds to its activity log row. */
 type EventDetail = Pick<
@@ -77,9 +106,10 @@ const READ = { readOnlyHint: true, openWorldHint: false }
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 const OVERWRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
 
-export function registerTools(server: McpServer, { services, actor }: ToolContext): void {
-  const { pages, sql, config } = services
-
+export function registerTools(
+  server: McpServer,
+  { config, sql, search, wiki, actor }: ToolContext,
+): void {
   /**
    * Register one tool. Handlers return plain data and may throw; this turns
    * the result into JSON text, an error into a tool error the AI can read and
@@ -95,6 +125,9 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     },
     run: (args: z.infer<z.ZodObject<S>>, event: EventDetail) => Promise<unknown>,
   ): void {
+    // A login that cannot write anywhere is not offered the writing tools. Only a
+    // convenience: GuardedWiki is what refuses.
+    if (!config.annotations.readOnlyHint && !wiki.canWriteSomewhere) return
     server.registerTool(name, config, (async (args: z.infer<z.ZodObject<S>>) => {
       const started = performance.now()
       const event: EventDetail = {}
@@ -128,7 +161,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
   // ── Lookups ─────────────────────────────────────────────────────────────
 
   async function findPage(input: string): Promise<Page> {
-    const found = await pages.resolve(input)
+    const found = await wiki.resolve(input)
     if (found?.kind === 'page') return found.page
     if (found?.kind === 'space') {
       throw new InvalidError(
@@ -140,19 +173,12 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
 
   /** A space slug or a page path, as the place for a new or moved page. */
   async function findParent(input: string): Promise<{ spaceId: number; parentId: number | null }> {
-    const found = await pages.resolve(input)
+    const found = await wiki.resolve(input)
     if (found?.kind === 'space') return { spaceId: found.space.id, parentId: null }
     if (found?.kind === 'page') return { spaceId: found.page.spaceId, parentId: found.page.id }
     throw new NotFoundError(
       `No space or page at "${input}". list_spaces shows the spaces, create_space makes one.`,
     )
-  }
-
-  /** A space by name, created on first use. A renamed space is still found by its old slug. */
-  async function ensureSpace(name: string): Promise<Space> {
-    const found = await pages.resolve(slugify(name))
-    if (found?.kind === 'space') return found.space
-    return pages.createSpace(name)
   }
 
   const written = (page: Page) => ({
@@ -181,7 +207,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     },
     async ({ query, limit }, event) => {
       event.query = query
-      const result = await searchPages(services, query.trim(), limit)
+      const result = await search(query.trim(), limit)
       event.resultCount = result.hits.length
       event.keywordHits = result.keywordHits
       event.bestSimilarity = result.bestSimilarity
@@ -204,7 +230,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
       annotations: READ,
     },
     async () => {
-      const [spaces, all] = await Promise.all([pages.listSpaces(), pages.listPages()])
+      const [spaces, all] = await Promise.all([wiki.listSpaces(), wiki.listPages()])
       return spaces.map(space => ({
         name: space.name,
         slug: space.slug,
@@ -226,10 +252,10 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
       annotations: READ,
     },
     async ({ space }, event) => {
-      let list = await pages.listPages()
+      let list = await wiki.listPages()
       if (space) {
         event.pagePath = space
-        const found = await pages.resolve(space)
+        const found = await wiki.resolve(space)
         if (found?.kind === 'space') list = list.filter(p => p.spaceId === found.space.id)
         else if (found?.kind === 'page')
           list = list.filter(p => p.path.startsWith(`${found.page.path}/`))
@@ -308,7 +334,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     async ({ path }, event) => {
       const page = await findPage(path)
       event.pagePath = page.path
-      const versions = await pages.listVersions(page.id)
+      const versions = await wiki.listVersions(page)
       event.resultCount = versions.length
       return {
         path: page.path,
@@ -347,17 +373,19 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     },
     async ({ stale_days }) => {
       const [spaces, all, sizes, [trash], index] = await Promise.all([
-        pages.listSpaces(),
-        pages.listPages(),
+        wiki.listSpaces(),
+        wiki.listPages(),
         sql`
           SELECT id, length(markdown)::int AS characters FROM pages
-          WHERE deleted_at IS NULL ORDER BY characters DESC LIMIT 10
+          WHERE deleted_at IS NULL AND space_id = ANY(${wiki.readable}::int[])
+          ORDER BY characters DESC LIMIT 10
         `,
         sql`
           SELECT count(*)::int AS pages FROM pages
           WHERE deleted_at IS NOT NULL AND trashed_with = id
+            AND space_id = ANY(${wiki.readable}::int[])
         `,
-        indexStatus(sql),
+        indexStatus(sql, wiki.readable),
       ])
       const byId = new Map(all.map(page => [page.id, page]))
       const cutoff = Date.now() - stale_days * 86_400_000
@@ -386,22 +414,23 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
 
   // ── Writing ─────────────────────────────────────────────────────────────
 
-  tool(
-    'create_space',
-    {
-      title: 'Create a space',
-      description:
-        'Create a space, a new top-level area of the wiki. Check list_spaces first: most ' +
-        'content belongs in an existing space.',
-      inputSchema: { name: z.string().min(1).describe('Name, such as Home Lab') },
-      annotations: WRITE,
-    },
-    async ({ name }, event) => {
-      const space = await pages.createSpace(name)
-      event.pagePath = space.slug
-      return { name: space.name, slug: space.slug }
-    },
-  )
+  if (wiki.canCreateSpaces)
+    tool(
+      'create_space',
+      {
+        title: 'Create a space',
+        description:
+          'Create a space, a new top-level area of the wiki. Check list_spaces first: most ' +
+          'content belongs in an existing space.',
+        inputSchema: { name: z.string().min(1).describe('Name, such as Home Lab') },
+        annotations: WRITE,
+      },
+      async ({ name }, event) => {
+        const space = await wiki.createSpace(name)
+        event.pagePath = space.slug
+        return { name: space.name, slug: space.slug }
+      },
+    )
 
   tool(
     'create_page',
@@ -419,7 +448,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     },
     async ({ parent, title, content }, event) => {
       const place = await findParent(parent)
-      const page = await pages.createPage({ ...place, title, markdown: content }, actor)
+      const page = await wiki.createPage({ ...place, title, markdown: content }, actor)
       event.pagePath = page.path
       return written(page)
     },
@@ -530,7 +559,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     async ({ path, new_parent, title }, event) => {
       const page = await findPage(path)
       const place = await findParent(new_parent)
-      let moved = await pages.movePage(page.id, place)
+      let moved = await wiki.movePage(page, place)
       if (title !== undefined) moved = await save(moved, { title })
       event.pagePath = moved.path
       return { ...written(moved), previousPath: page.path }
@@ -550,7 +579,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     async ({ path }, event) => {
       const page = await findPage(path)
       event.pagePath = page.path
-      const count = await pages.trashPage(page.id)
+      const count = await wiki.trashPage(page)
       return {
         path: page.path,
         trashedPages: count,
@@ -574,7 +603,7 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     },
     async ({ path, version_id }, event) => {
       const page = await findPage(path)
-      const restored = await pages.restoreVersion(page.id, version_id, actor)
+      const restored = await wiki.restoreVersion(page, version_id, actor)
       event.pagePath = restored.path
       return written(restored)
     },
@@ -595,14 +624,14 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
       annotations: WRITE,
     },
     async ({ title, content }, event) => {
-      const space = await ensureSpace('Conversations')
+      const space = await wiki.ensureSpace('Conversations')
       const month = currentMonth(config.TZ)
-      const found = await pages.resolve(`${space.slug}/${slugify(month)}`)
+      const found = await wiki.resolve(`${space.slug}/${slugify(month)}`)
       const folder =
         found?.kind === 'page' && found.page.spaceId === space.id && !found.redirect
           ? found.page
-          : await pages.createPage({ spaceId: space.id, title: month }, actor)
-      const page = await pages.createPage({ parentId: folder.id, title, markdown: content }, actor)
+          : await wiki.createPage({ spaceId: space.id, title: month }, actor)
+      const page = await wiki.createPage({ parentId: folder.id, title, markdown: content }, actor)
       event.pagePath = page.path
       return written(page)
     },
@@ -622,8 +651,8 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
       annotations: WRITE,
     },
     async ({ title, content }, event) => {
-      const space = await ensureSpace('Inbox')
-      const page = await pages.createPage({ spaceId: space.id, title, markdown: content }, actor)
+      const space = await wiki.ensureSpace('Inbox')
+      const page = await wiki.createPage({ spaceId: space.id, title, markdown: content }, actor)
       event.pagePath = page.path
       return written(page)
     },
@@ -639,8 +668,8 @@ export function registerTools(server: McpServer, { services, actor }: ToolContex
     baseRev = page.rev,
   ): Promise<Page> {
     try {
-      return await pages.savePage(
-        page.id,
+      return await wiki.savePage(
+        page,
         { ...change, baseRev, updateSlug: change.title !== undefined },
         actor,
       )
@@ -671,6 +700,7 @@ function isExpected(error: unknown): boolean {
   return (
     error instanceof NotFoundError ||
     error instanceof InvalidError ||
+    error instanceof AccessError ||
     error instanceof ConflictError ||
     (error instanceof Error && error.name === 'NormalizeError')
   )

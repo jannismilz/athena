@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test'
 import { createHash, randomBytes } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { FULL_ACCESS } from '../shared/access.ts'
 import { buildApp } from './app.ts'
 import { Auth, SESSION_COOKIE } from './auth.ts'
 import { loadConfig } from './config.ts'
@@ -86,11 +87,17 @@ async function consentGrant(url: string): Promise<string> {
   return /name="grant" value="([^"]+)"/.exec(html)![1]!
 }
 
-async function decide(grant: string, decision: 'allow' | 'deny', headers = browser) {
+/** The approval form as a browser sends it: by default named Claude, with full access. */
+async function decide(
+  grant: string,
+  decision: 'allow' | 'deny',
+  headers = browser,
+  fields: Record<string, string> = { name: 'Claude', default: 'write' },
+) {
   return app.request('/authorize', {
     method: 'POST',
     headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant, decision }).toString(),
+    body: new URLSearchParams({ grant, decision, ...fields }).toString(),
   })
 }
 
@@ -104,12 +111,17 @@ async function token(params: Record<string, string>, headers: Record<string, str
 }
 
 /** Register, approve and exchange the code, as Claude.ai does. */
-async function connectClaude(metadata: Record<string, unknown> = {}) {
+async function connectClaude(
+  metadata: Record<string, unknown> = {},
+  fields?: Record<string, string>,
+) {
   const { body: client } = await register(metadata)
   const { verifier, challenge } = pkce()
   const approved = await decide(
     await consentGrant(authorizeUrl(client.client_id, challenge)),
     'allow',
+    browser,
+    fields,
   )
   const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
   const tokens = await token({
@@ -204,7 +216,7 @@ describe('the authorization flow', () => {
     // With it, you see what is asking and click Allow.
     const page = await app.request(url, { headers: { cookie } })
     const html = await page.text()
-    expect(html).toContain('Allow <strong>Claude</strong> to read and write your wiki?')
+    expect(html).toContain('<strong>Claude</strong> asks to use your wiki.')
     expect(html).toContain('https://claude.ai/api/mcp/auth_callback')
     const grant = /name="grant" value="([^"]+)"/.exec(html)![1]!
     const approved = await decide(grant, 'allow')
@@ -450,5 +462,165 @@ describe('connected clients', () => {
       client_id: client.client_id,
     })
     expect(refresh.body.error).toBe('invalid_client')
+  })
+})
+
+describe('names and permissions', () => {
+  const codes = async () =>
+    (await sql`SELECT count(*)::int AS n FROM oauth_tokens WHERE kind = 'code'`)[0]!.n as number
+
+  async function approvalPage(clientId: string) {
+    const page = await app.request(authorizeUrl(clientId, pkce().challenge), {
+      headers: { cookie },
+    })
+    return page.text()
+  }
+
+  test('the page asks for a name and access, with Allow first and the name focused', async () => {
+    await pages.createSpace('Diary')
+    const { body: client } = await register({ client_name: 'Helper', redirect_uris: [CALLBACK] })
+    const html = await approvalPage(client.client_id)
+    expect(html).toContain('<strong>Helper</strong> asks to use your wiki.')
+    expect(html).toMatch(/<input name="name" value="Claude" required maxlength="60" autofocus>/)
+    expect(html).toMatch(/<select name="default">.*<option value="write" selected>/s)
+    expect(html).toMatch(/<select name="space_\d+"><option value="" selected>Same as above/)
+    expect(html).not.toContain('<details open>')
+    expect(html.indexOf('value="allow"')).toBeLessThan(html.indexOf('value="deny"'))
+    expect(html).toContain('formnovalidate')
+    expect(html).not.toMatch(/value="allow" autofocus/)
+  })
+
+  test('the chosen name is the author, and the chosen access applies', async () => {
+    const diary = await pages.resolve('diary')
+    const diaryId = diary?.kind === 'space' ? diary.space.id : 0
+    const notes = await pages.createSpace('Field Notes')
+    const { client, tokens } = await connectClaude(
+      {},
+      {
+        name: 'Claude Work',
+        default: 'read',
+        [`space_${notes.id}`]: 'write',
+        [`space_${diaryId}`]: 'none',
+      },
+    )
+    const claude = await mcpClient(tokens.access_token)
+    const listed = await claude.callTool({ name: 'list_spaces', arguments: {} })
+    const text = (listed.content as Array<{ text: string }>)[0]!.text
+    expect(text).toContain('Field Notes')
+    expect(text).not.toContain('Diary')
+    await claude.callTool({
+      name: 'create_page',
+      arguments: { parent: 'field-notes', title: 'Birds', content: 'Robins.' },
+    })
+    const found = await pages.resolve('field-notes/birds')
+    const versions = await pages.listVersions(found?.kind === 'page' ? found.page.id : 0)
+    expect(versions.map(v => v.author)).toEqual(['Claude Work'])
+
+    const [row] = await sql`SELECT name, access FROM oauth_clients WHERE id = ${client.client_id}`
+    expect(row).toEqual({
+      name: 'Claude Work',
+      access: { default: 'read', spaces: { [notes.id]: 'write', [diaryId]: 'none' } },
+    })
+
+    // Approved again later, the page shows the current name and access, exceptions open,
+    // and points out that another client already writes as Claude Work.
+    const again = await approvalPage(client.client_id)
+    expect(again).toContain('value="Claude Work"')
+    expect(again).toMatch(/<select name="default">.*<option value="read" selected>/s)
+    expect(again).toContain('<details open>')
+    expect(again).not.toContain('already called')
+    const { body: second } = await register()
+    await sql`UPDATE oauth_clients SET name = 'Claude Work' WHERE id = ${second.client_id}`
+    expect(await approvalPage(second.client_id)).toContain('Another AI is already called')
+  })
+
+  test('you, an empty name and an unknown level show the form again and create no code', async () => {
+    const { body: client } = await register()
+    const grant = await consentGrant(authorizeUrl(client.client_id, pkce().challenge))
+    const before = await codes()
+    const [space] = await pages.listSpaces()
+    for (const [fields, message] of [
+      [{ name: 'You', default: 'write' }, 'reserved for you'],
+      [{ name: '   ', default: 'write' }, 'needs a name'],
+      [{ name: 'Bot', default: 'admin' }, 'Choose the access to all spaces.'],
+      [
+        { name: 'Bot', default: 'read', [`space_${space!.id}`]: 'everything' },
+        'Choose the access to',
+      ],
+      [{ name: 'Bot' }, 'Choose the access to all spaces.'],
+      [{}, 'needs a name'],
+    ] as Array<[Record<string, string>, string]>) {
+      const response = await decide(grant, 'allow', browser, fields)
+      expect(response.status).toBe(400)
+      expect(response.headers.get('location')).toBeNull()
+      const html = await response.text()
+      expect(html).toContain(message)
+      // Shown again with the same grant, and what was entered.
+      expect(html).toContain(`name="grant" value="${grant}"`)
+      if (fields.name?.trim()) expect(html).toContain(`value="${fields.name}"`)
+    }
+    expect(await codes()).toBe(before)
+    const [row] = await sql`SELECT approved_at FROM oauth_clients WHERE id = ${client.client_id}`
+    expect(row!.approved_at).toBeNull()
+  })
+
+  test('Deny needs no valid form', async () => {
+    const { body: client } = await register()
+    const grant = await consentGrant(authorizeUrl(client.client_id, pkce().challenge))
+    const denied = await decide(grant, 'deny', browser, {})
+    expect(denied.status).toBe(303)
+    expect(new URL(denied.headers.get('location')!).searchParams.get('error')).toBe('access_denied')
+  })
+
+  test('a name with markup is escaped on the page', async () => {
+    const { body: client } = await register({ client_name: '<script>alert(1)</script>' })
+    const html = await approvalPage(client.client_id)
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;')
+    const grant = /name="grant" value="([^"]+)"/.exec(html)![1]!
+    const response = await decide(grant, 'allow', browser, {
+      name: '<script>alert(2)</script>',
+      default: 'nope',
+    })
+    const again = await response.text()
+    expect(again).not.toContain('<script>')
+    expect(again).toContain('value="&lt;script&gt;alert(2)&lt;/script&gt;"')
+  })
+
+  test('clients can be renamed and limited in the settings, only once approved', async () => {
+    const { client, tokens } = await connectClaude()
+    const update = (id: string, body: unknown) =>
+      app.request(`/api/ai/clients/${id}`, {
+        method: 'PATCH',
+        headers: { ...browser, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    // Two clients may share a name.
+    const renamed = await update(client.client_id, {
+      name: 'Claude Work',
+      access: { default: 'none', spaces: {} },
+    })
+    expect(renamed.status).toBe(200)
+    expect(await renamed.json()).toMatchObject({
+      name: 'Claude Work',
+      access: { default: 'none', spaces: {} },
+    })
+    const claude = await mcpClient(tokens.access_token)
+    const listed = await claude.callTool({ name: 'list_spaces', arguments: {} })
+    expect(JSON.parse((listed.content as Array<{ text: string }>)[0]!.text)).toEqual([])
+
+    expect((await update(client.client_id, { name: 'you' })).status).toBe(400)
+    expect((await update(client.client_id, { access: { default: 'x' } })).status).toBe(400)
+    const { body: pending } = await register()
+    expect((await update(pending.client_id, { name: 'Sneaky' })).status).toBe(404)
+  })
+
+  test('migrated rows have full access', async () => {
+    await sql`INSERT INTO oauth_clients (id, name, metadata) VALUES ('old', 'Old', '{}'::jsonb)`
+    await sql`INSERT INTO tokens (name, hash) VALUES ('Old Token', 'x')`
+    const [client] = await sql`SELECT access FROM oauth_clients WHERE id = 'old'`
+    const [token] = await sql`SELECT access FROM tokens WHERE name = 'Old Token'`
+    expect(client!.access).toEqual(FULL_ACCESS)
+    expect(token!.access).toEqual(FULL_ACCESS)
   })
 })

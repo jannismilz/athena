@@ -83,19 +83,31 @@ const SNIPPET_CHARS = 300
 
 type Ranked = { pageId: number; title: string; headings: string[]; snippet: string }
 
+/**
+ * Only pages in these spaces, filtered inside the SQL: filtering afterwards
+ * would return too few hits, and the counts for the statistics would reveal
+ * hidden pages. `null` means every space and is only for your own search; an
+ * empty list finds nothing.
+ */
+export type SpaceFilter = number[] | null
+
+const inSpaces = (sql: Sql, spaceIds: SpaceFilter, column = sql`space_id`) =>
+  spaceIds ? sql`AND ${column} = ANY(${spaceIds}::int[])` : sql``
+
 /** Keyword and vector search merged by rank fusion. */
 export async function searchPages(
   services: Services,
   query: string,
   limit = 10,
+  spaceIds: SpaceFilter = null,
 ): Promise<SearchResult> {
   const text = query.trim()
   const size = Math.min(Math.max(Math.trunc(limit) || 10, 1), 50)
   if (!text) return { hits: [], keywordHits: 0, bestSimilarity: null }
 
   const [strict, semantic] = await Promise.all([
-    keywordSearch(services.sql, text, size, false),
-    vectorSearch(services, text, size).catch(error => {
+    keywordSearch(services.sql, text, size, false, spaceIds),
+    vectorSearch(services, text, size, spaceIds).catch(error => {
       log.warn('semantic search unavailable, keyword results only', {
         error: errorMessage(error),
       })
@@ -107,7 +119,7 @@ export async function searchPages(
   // instead. Only the strict matches count as keyword hits for the statistics.
   const keyword =
     !semantic && !strict.ranked.length
-      ? { ...(await keywordSearch(services.sql, text, size, true)), total: 0 }
+      ? { ...(await keywordSearch(services.sql, text, size, true, spaceIds)), total: 0 }
       : strict
 
   const fused = new Map<number, { score: number; keyword?: Ranked; semantic?: Ranked }>()
@@ -147,6 +159,7 @@ async function keywordSearch(
   text: string,
   size: number,
   anyWord: boolean,
+  spaceIds: SpaceFilter,
 ): Promise<{ ranked: Ranked[]; total: number }> {
   const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu)
   if (!words) return { ranked: [], total: 0 }
@@ -169,7 +182,7 @@ async function keywordSearch(
              'MaxWords=40, MinWords=15, MaxFragments=2, FragmentDelimiter=" … ", StartSel="", StopSel=""'
            ) AS snippet
     FROM pages, q
-    WHERE deleted_at IS NULL AND search @@ q.query
+    WHERE deleted_at IS NULL AND search @@ q.query ${inSpaces(sql, spaceIds)}
     ORDER BY ts_rank(search, q.query) DESC, updated_at DESC
     LIMIT ${size}
   `
@@ -188,6 +201,7 @@ async function vectorSearch(
   services: Services,
   text: string,
   size: number,
+  spaceIds: SpaceFilter,
 ): Promise<{ ranked: Ranked[]; bestSimilarity: number | null }> {
   const vector = `[${(await embeddingsFor(services.config).embedQuery(text)).join(',')}]`
   // Exact scan, no ANN index: a personal wiki has a few thousand chunks at most.
@@ -196,7 +210,7 @@ async function vectorSearch(
     SELECT c.page_id, p.title, c.headings, c.content,
            1 - (c.embedding <=> ${vector}::vector) AS similarity
     FROM chunks c JOIN pages p ON p.id = c.page_id
-    WHERE p.deleted_at IS NULL
+    WHERE p.deleted_at IS NULL ${inSpaces(services.sql, spaceIds, services.sql`p.space_id`)}
     ORDER BY c.embedding <=> ${vector}::vector
     LIMIT ${size * 4}
   `
@@ -255,13 +269,13 @@ export type IndexStatus = {
 }
 
 /** Live pages only: trashed pages keep their chunks but are not searched. */
-export async function indexStatus(sql: Sql): Promise<IndexStatus> {
+export async function indexStatus(sql: Sql, spaceIds: SpaceFilter = null): Promise<IndexStatus> {
   const [row] = await sql`
     SELECT count(*)::int AS pages,
            count(*) FILTER (WHERE indexed_rev >= rev)::int AS indexed,
            (SELECT count(*)::int FROM chunks c JOIN pages p ON p.id = c.page_id
-            WHERE p.deleted_at IS NULL) AS chunks
-    FROM pages WHERE deleted_at IS NULL
+            WHERE p.deleted_at IS NULL ${inSpaces(sql, spaceIds, sql`p.space_id`)}) AS chunks
+    FROM pages WHERE deleted_at IS NULL ${inSpaces(sql, spaceIds)}
   `
   const pages = Number(row?.pages ?? 0)
   const indexedPages = Number(row?.indexed ?? 0)

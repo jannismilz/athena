@@ -8,23 +8,34 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { GuardedWiki } from './access.ts'
 import {
   deleteClient,
   listClients,
   oauthRoutes,
   protectedResourceMetadataUrl,
+  updateClient,
   verifyAccessToken,
 } from './oauth.ts'
 import { NotFoundError } from './pages.ts'
+import { searchPages } from './search.ts'
 import type { Services } from './services.ts'
-import { createToken, deleteToken, listTokens, verifyToken } from './tokens.ts'
-import { INSTRUCTIONS, registerTools } from './tools.ts'
+import {
+  type AiLogin,
+  createToken,
+  deleteToken,
+  listTokens,
+  updateToken,
+  verifyToken,
+} from './tokens.ts'
+import { instructionsFor, registerTools } from './tools.ts'
 
 /**
- * The author name behind a bearer token: an OAuth access token's client, or
- * a named token. Null when there is no valid token.
+ * The login behind a bearer token: an OAuth access token's client, or a named
+ * token. Read on every request, so a change in the settings applies to the
+ * next call. Null when there is no valid token.
  */
-async function authenticate(services: Services, c: Context): Promise<string | null> {
+async function authenticate(services: Services, c: Context): Promise<AiLogin | null> {
   const token = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1]
   if (!token) return null
   return (await verifyAccessToken(services.sql, token)) ?? (await verifyToken(services.sql, token))
@@ -43,8 +54,8 @@ export function mcpRoutes(services: Services): Hono {
     }),
   )
   app.on(['GET', 'POST', 'DELETE'], '/mcp', async c => {
-    const name = await authenticate(services, c)
-    if (!name) {
+    const login = await authenticate(services, c)
+    if (!login) {
       // Points the client at the OAuth discovery, which is how Claude.ai
       // finds out where to log in.
       const presented = /^Bearer\s/i.test(c.req.header('authorization') ?? '')
@@ -67,11 +78,18 @@ export function mcpRoutes(services: Services): Hono {
 
     // A fresh server per request: nothing lives between requests, so a
     // restart or a second instance never strands a client mid-conversation.
+    const wiki = await GuardedWiki.open(services.pages, login.access)
     const server = new McpServer(
       { name: 'athena', version: '2.0.0' },
-      { instructions: INSTRUCTIONS },
+      { instructions: instructionsFor(wiki) },
     )
-    registerTools(server, { services, actor: { name, kind: 'ai' } })
+    registerTools(server, {
+      config: services.config,
+      sql: services.sql,
+      search: (query, limit) => searchPages(services, query, limit, wiki.readable),
+      wiki,
+      actor: { name: login.name, kind: 'ai' },
+    })
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -95,10 +113,19 @@ export function aiAccessRoutes(services: Services): Hono {
 
   app.get('/ai/tokens', async c => c.json(await listTokens(sql)))
 
-  // The response is the only time the secret is shown.
+  // The response is the only time the secret is shown. Without access: full access.
   app.post('/ai/tokens', async c => {
-    const body = (await c.req.json().catch(() => ({}))) as { name?: unknown }
-    return c.json(await createToken(sql, typeof body.name === 'string' ? body.name : ''), 201)
+    const body = await readBody(c)
+    return c.json(
+      await createToken(sql, typeof body.name === 'string' ? body.name : '', body.access),
+      201,
+    )
+  })
+
+  app.patch('/ai/tokens/:id', async c => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) throw new NotFoundError('No such token.')
+    return c.json(await updateToken(sql, id, await readBody(c)))
   })
 
   app.delete('/ai/tokens/:id', async c => {
@@ -110,10 +137,19 @@ export function aiAccessRoutes(services: Services): Hono {
 
   app.get('/ai/clients', async c => c.json(await listClients(sql)))
 
+  app.patch('/ai/clients/:id', async c =>
+    c.json(await updateClient(sql, c.req.param('id'), await readBody(c))),
+  )
+
   app.delete('/ai/clients/:id', async c => {
     await deleteClient(sql, c.req.param('id'))
     return c.body(null, 204)
   })
 
   return app
+}
+
+async function readBody(c: Context): Promise<{ name?: unknown; access?: unknown }> {
+  const body = await c.req.json().catch(() => null)
+  return body && typeof body === 'object' ? body : {}
 }

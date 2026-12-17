@@ -185,6 +185,17 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
     name: '003_drop_empty_edits',
     sql: DROP_EMPTY_EDITS,
   },
+  {
+    // What each AI login can do: a default level and exceptions per space id.
+    // Existing logins keep full access.
+    name: '004_ai_permissions',
+    sql: `
+      ALTER TABLE tokens ADD COLUMN access jsonb NOT NULL
+        DEFAULT '{"default":"write","spaces":{}}'::jsonb;
+      ALTER TABLE oauth_clients ADD COLUMN access jsonb NOT NULL
+        DEFAULT '{"default":"write","spaces":{}}'::jsonb;
+    `,
+  },
 ]
 
 /** Arbitrary but fixed: identifies Athena's migration lock within Postgres. */

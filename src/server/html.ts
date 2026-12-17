@@ -1,6 +1,7 @@
 /**
  * The few pages the server renders itself: login and OAuth approval. They
- * work without JavaScript and use the same colors as the app.
+ * work without JavaScript and use the same colors as the app, in both color
+ * schemes: every color below is a variable that the dark scheme redefines.
  */
 
 export function escapeHtml(value: string): string {
@@ -20,16 +21,25 @@ const STYLE = `
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg);
   color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
-main { width: min(380px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border);
+main { width: min(420px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border);
   border-radius: 6px; padding: 28px; }
 h1 { margin: 0 0 6px; font-size: 20px; }
 p { margin: 0 0 16px; color: var(--text-2); }
-input { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 4px;
+input, select { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 4px;
   background: var(--bg); color: var(--text); font: inherit; margin-bottom: 12px; }
+label { display: block; font-size: 13px; color: var(--text-2); }
+label input, label select { margin-top: 4px; font-size: 15px; }
+details { margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 4px; }
+details[open] { padding-bottom: 0; }
+summary { cursor: pointer; color: var(--text-2); }
+details[open] summary { margin-bottom: 10px; }
+.note { margin-top: -6px; font-size: 13px; }
 button { padding: 9px 14px; border: 0; border-radius: 4px; background: var(--accent); color: #fff;
   font: inherit; font-weight: 600; cursor: pointer; }
 button.secondary { background: transparent; color: var(--text-2); border: 1px solid var(--border); }
 .row { display: flex; gap: 8px; justify-content: flex-end; }
+/* The default button comes first in the HTML, since Enter in a field presses the first one. */
+.row.reverse { flex-direction: row-reverse; justify-content: flex-start; }
 .error { color: var(--critical); }
 code { font-size: 13px; word-break: break-all; }
 `

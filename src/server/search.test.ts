@@ -198,3 +198,64 @@ test('e5 results keep only passages close to the best one, other models keep all
   expect(closeEnough([0.3, 0.1], thresholdsFor('nomic-embed-text'))).toBe(2)
   expect(closeEnough([], e5)).toBe(0)
 })
+
+describe('the space filter', () => {
+  let shown: Space
+  let hidden: Space
+  let shownIds: number[]
+
+  beforeAll(async () => {
+    shown = await pages.createSpace('Shown')
+    hidden = await pages.createSpace('Hidden')
+    // The hidden pages match better: the word in the title and three times in the text.
+    for (let i = 0; i < 6; i++) {
+      await pages.createPage(
+        { spaceId: hidden.id, title: `Lantern ${i}`, markdown: 'lantern lantern lantern' },
+        CLAUDE,
+      )
+    }
+    shownIds = []
+    for (let i = 0; i < 3; i++) {
+      const page = await pages.createPage(
+        { spaceId: shown.id, title: `Shelf ${i}`, markdown: `A lantern stands here, ${i}.` },
+        CLAUDE,
+      )
+      shownIds.push(page.id)
+    }
+    await index()
+  })
+
+  test('one space: the limit is still filled when better hits are hidden', async () => {
+    const result = await searchPages(services, 'lantern', 3, [shown.id])
+    expect(result.hits.map(hit => hit.pageId).toSorted()).toEqual(shownIds.toSorted())
+    expect(result.keywordHits).toBe(3)
+    const all = await searchPages(services, 'lantern', 3)
+    expect(all.hits.every(hit => hit.path.startsWith('hidden/'))).toBe(true)
+  })
+
+  test('by meaning too', async () => {
+    const result = await searchPages(services, 'lantern', 10, [shown.id])
+    expect(result.hits.every(hit => hit.path.startsWith('shown/'))).toBe(true)
+    expect(result.hits.some(hit => hit.match !== 'keyword')).toBe(true)
+  })
+
+  test('an empty list finds nothing, null finds everything', async () => {
+    expect(await searchPages(services, 'lantern', 10, [])).toEqual({
+      hits: [],
+      keywordHits: 0,
+      bestSimilarity: null,
+    })
+    fake.failing = true
+    expect((await searchPages(services, 'lantern', 10, [])).hits).toEqual([])
+    fake.failing = false
+    // Without a filter: all nine by keyword, and other pages near by meaning.
+    expect((await searchPages(services, 'lantern', 20, null)).keywordHits).toBe(9)
+  })
+
+  test('indexStatus counts only the spaces given', async () => {
+    const status = await indexStatus(sql, [shown.id])
+    expect(status).toMatchObject({ pages: 3, indexedPages: 3, pendingPages: 0 })
+    expect(status.chunks).toBeGreaterThanOrEqual(3)
+    expect(await indexStatus(sql, [])).toMatchObject({ pages: 0, chunks: 0 })
+  })
+})

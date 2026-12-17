@@ -2120,3 +2120,44 @@ a.list-main:hover .list-title {
     color: inherit;
   }
 }
+
+/* Naming an AI login and choosing its access */
+.space-levels {
+  margin: 0 0 14px;
+  padding: 8px 12px 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.space-levels legend {
+  padding: 0 4px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.space-level {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.space-level span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.space-level select {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+}
+.modal .ai-login-summary {
+  color: var(--text);
+  font-size: 14px;
+}

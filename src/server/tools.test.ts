@@ -3,21 +3,29 @@
  * with a named token, as Cursor would.
  */
 
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { type Access, FULL_ACCESS } from '../shared/access.ts'
 import { buildApp } from './app.ts'
 import { Auth, SESSION_COOKIE } from './auth.ts'
 import { loadConfig } from './config.ts'
-import { PageService } from './pages.ts'
+import { embeddingsFor } from './embeddings.ts'
+import { startFakeEmbeddings } from './fake-embeddings.ts'
+import { indexPending, syncModel } from './indexer.ts'
+import { OWNER, PageService, type Space } from './pages.ts'
 import type { Services } from './services.ts'
 import { testDatabase } from './testing.ts'
 
 const sql = await testDatabase()
+const fake = startFakeEmbeddings()
+afterAll(() => fake.stop())
 const config = loadConfig({
   PUBLIC_URL: 'https://wiki.example.com',
   WIKI_PASSWORD: 'correct horse battery staple',
   DATABASE_URL: 'postgres://unused',
+  EMBEDDINGS_URL: fake.url,
+  EMBEDDINGS_MODEL: 'test/fake-embeddings',
 })
 const auth = await Auth.create(sql, {
   password: config.WIKI_PASSWORD,
@@ -29,11 +37,11 @@ const services: Services = { config, sql, pages, auth }
 const app = buildApp(services, { distDir: '/nonexistent' })
 const browser = { cookie: `${SESSION_COOKIE}=${auth.mintSession()}`, origin: config.PUBLIC_URL }
 
-async function createToken(name: string): Promise<{ id: number; token: string }> {
+async function createToken(name: string, access?: Access): Promise<{ id: number; token: string }> {
   const response = await app.request('/api/ai/tokens', {
     method: 'POST',
     headers: { ...browser, 'content-type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, access }),
   })
   expect(response.status).toBe(201)
   return response.json()
@@ -74,6 +82,7 @@ describe('named tokens', () => {
       {
         id: cursorToken.id,
         name: 'Cursor',
+        access: FULL_ACCESS,
         createdAt: expect.any(String),
         lastUsedAt: expect.any(String),
       },
@@ -367,5 +376,392 @@ describe('tools', () => {
     })
     expect(rows[0]!.error).toContain('not found')
     expect(rows[0]!.duration_ms).toBeGreaterThanOrEqual(0)
+  })
+})
+
+// ── Permissions ───────────────────────────────────────────────────────────
+
+async function patch(path: string, body: unknown): Promise<Response> {
+  return app.request(path, {
+    method: 'PATCH',
+    headers: { ...browser, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+/** A call that may be refused by the MCP layer itself, for a tool that is not offered. */
+async function attempt(client: Client, name: string, args: Record<string, unknown>) {
+  try {
+    const result = await client.callTool({ name, arguments: args })
+    return { ok: !result.isError, text: JSON.stringify(result.content) }
+  } catch (error) {
+    return { ok: false, text: String(error) }
+  }
+}
+
+describe('permissions', () => {
+  /** One space per level for the login under test, each with a page holding a unique word. */
+  type Target = {
+    name: 'Open' | 'Library' | 'Secret'
+    level: 'write' | 'read' | 'none'
+    word: string
+    space: Space
+    path: string
+    pageId: number
+    /** A page delete_page may take. */
+    spare: string
+  }
+  const targets: Target[] = []
+  const secretWord = 'xylophonist'
+  let limited: Client
+  let instructions: string
+
+  const target = (name: Target['name']) => targets.find(t => t.name === name)!
+
+  beforeAll(async () => {
+    const plan = [
+      ['Open', 'write', 'zebrafinch'],
+      ['Library', 'read', 'quokkaroo'],
+      ['Secret', 'none', secretWord],
+    ] as const
+    for (const [name, level, word] of plan) {
+      const space = await pages.createSpace(name)
+      // The hidden page also says "feline", for a search by meaning without its word.
+      const extra = name === 'Secret' ? ' A feline sleeps on the piano.' : ''
+      const page = await pages.createPage(
+        { spaceId: space.id, title: 'Notes', markdown: `First ${word}.${extra}\n` },
+        OWNER,
+      )
+      await pages.savePage(page.id, { markdown: `Second ${word}.${extra}\n`, baseRev: 1 }, OWNER)
+      const spare = await pages.createPage({ spaceId: space.id, title: 'Spare' }, OWNER)
+      targets.push({
+        name,
+        level,
+        word,
+        space,
+        path: page.path,
+        pageId: page.id,
+        spare: spare.path,
+      })
+    }
+    // Your writes wait for a pause before they are indexed; these need not.
+    await sql`UPDATE pages SET index_after = now()`
+    const embeddings = embeddingsFor(config)
+    await syncModel(sql, embeddings.model)
+    await indexPending(sql, embeddings)
+
+    const access: Access = {
+      default: 'write',
+      spaces: { [target('Library').space.id]: 'read', [target('Secret').space.id]: 'none' },
+    }
+    limited = await connect((await createToken('Limited', access)).token)
+    instructions = limited.getInstructions() ?? ''
+  })
+
+  const readable = (t: Target, result: Result) => {
+    if (t.level === 'none') {
+      expect(result.ok).toBe(false)
+      expect(result.text).toMatch(/^No (page|space or page) at /)
+    } else expect(result.ok).toBe(true)
+  }
+  const writable = (t: Target, result: Result) => {
+    if (t.level === 'write') return expect(result.ok).toBe(true)
+    expect(result.ok).toBe(false)
+    if (t.level === 'none') expect(result.text).toMatch(/^No (page|space or page) at /)
+    else expect(result.text).toContain('You can read "Library", but not change it.')
+  }
+
+  /**
+   * Every tool, with what it should do in a space of each level. A tool without a
+   * case fails the test below, so a new tool cannot be added without a decision.
+   */
+  const CASES: Record<
+    string,
+    (t: Target) => Promise<{ args: Record<string, unknown>; check: (r: Result) => void }>
+  > = {
+    search_knowledge: async t => ({
+      args: { query: t.word },
+      check: r => {
+        const paths = r.data.map((hit: { path: string }) => hit.path)
+        // The nearest passages by meaning always come back, so other pages may.
+        if (t.level === 'none') expect(paths).not.toContain(t.path)
+        else expect(paths).toContain(t.path)
+      },
+    }),
+    list_spaces: async t => ({
+      args: {},
+      check: r => {
+        const names = r.data.map((space: { name: string }) => space.name)
+        expect(names.includes(t.name)).toBe(t.level !== 'none')
+      },
+    }),
+    list_pages: async t => ({
+      args: { space: t.space.slug },
+      check: r => {
+        readable(t, r)
+        if (r.ok) expect(r.data.map((p: { path: string }) => p.path)).toContain(t.path)
+      },
+    }),
+    get_page: async t => ({ args: { path: t.path }, check: r => readable(t, r) }),
+    get_page_structure: async t => ({ args: { path: t.path }, check: r => readable(t, r) }),
+    get_page_history: async t => ({ args: { path: t.path }, check: r => readable(t, r) }),
+    get_wiki_stats: async t => ({
+      args: {},
+      check: r => {
+        const names = r.data.spaces.map((space: { name: string }) => space.name)
+        expect(names.includes(t.name)).toBe(t.level !== 'none')
+        expect(r.data.largestPages.every((p: { path?: string }) => p.path)).toBe(true)
+      },
+    }),
+    create_space: async t => ({
+      args: { name: `Made from ${t.space.slug}` },
+      check: r => expect(r.ok).toBe(true),
+    }),
+    create_page: async t => ({
+      args: { parent: t.space.slug, title: 'Fresh', content: 'New.' },
+      check: r => writable(t, r),
+    }),
+    edit_page: async t => ({
+      args: { path: t.path, old_text: `${t.word}.`, new_text: `${t.word}, edited.` },
+      check: r => writable(t, r),
+    }),
+    append_to_page: async t => ({
+      args: { path: t.path, heading: 'More', content: 'Appended.' },
+      check: r => writable(t, r),
+    }),
+    update_page: async t => ({
+      args: {
+        path: t.path,
+        content: `Replaced ${t.word}.\n`,
+        rev: (await pages.getPage(t.pageId)).rev,
+      },
+      check: r => writable(t, r),
+    }),
+    move_page: async t => ({
+      args: { path: t.path, new_parent: t.space.slug },
+      check: r => writable(t, r),
+    }),
+    delete_page: async t => ({ args: { path: t.spare }, check: r => writable(t, r) }),
+    restore_page_version: async t => ({
+      args: { path: t.path, version_id: (await pages.listVersions(t.pageId)).at(-1)!.id },
+      check: r => writable(t, r),
+    }),
+    save_conversation: async t => ({
+      args: { title: `About ${t.space.slug}`, content: 'Talked.' },
+      check: r => expect(r.ok).toBe(true),
+    }),
+    capture_note: async t => ({
+      args: { title: `Note on ${t.space.slug}`, content: 'Later.' },
+      check: r => expect(r.ok).toBe(true),
+    }),
+  }
+
+  test('every tool against all three levels, and the hidden space never appears', async () => {
+    const { tools } = await cursor.listTools()
+    expect(Object.keys(CASES).sort()).toEqual(tools.map(tool => tool.name).sort())
+
+    for (const tool of tools) {
+      for (const t of targets) {
+        const before = await pages.getPage(t.pageId)
+        const { args, check } = await CASES[tool.name]!(t)
+        const result = await call(limited, tool.name, args)
+        try {
+          check(result)
+          expect(result.text).not.toContain(secretWord)
+          expect(result.text).not.toContain('Secret')
+        } catch (error) {
+          throw new Error(`${tool.name} in ${t.name}: ${result.text}\n${error}`)
+        }
+        // Only writable pages change.
+        if (t.level !== 'write') expect(await pages.getPage(t.pageId)).toEqual(before)
+      }
+    }
+  })
+
+  test('search by meaning leaves the hidden space out too', async () => {
+    const full = await call(cursor, 'search_knowledge', { query: 'kitten' })
+    expect(full.data.map((hit: { path: string }) => hit.path)).toContain('secret/notes')
+    const result = await call(limited, 'search_knowledge', { query: 'kitten' })
+    expect(result.text).not.toContain('secret')
+    const [event] = await sql`
+      SELECT keyword_hits FROM events WHERE actor = 'Limited' AND query = ${secretWord}
+      ORDER BY id DESC LIMIT 1
+    `
+    expect(event!.keyword_hits).toBe(0)
+  })
+
+  test('a hidden page gives the same answer as a missing one', async () => {
+    const page = await pages.createPage(
+      { spaceId: target('Secret').space.id, title: 'Diary' },
+      OWNER,
+    )
+    await pages.savePage(page.id, { title: 'Journal', baseRev: 1, updateSlug: true }, OWNER)
+    const pairs = [
+      ['secret/journal', 'open/nothing'],
+      ['secret/diary', 'open/nowhere'],
+      ['https://wiki.example.com/p/secret/journal', 'https://wiki.example.com/p/open/nothing'],
+      ['/p/secret/journal', '/p/open/nothing'],
+      [String(page.id), '987654'],
+      ['secret', 'nothing'],
+    ]
+    for (const tool of ['get_page', 'get_page_history', 'edit_page', 'delete_page']) {
+      for (const [hidden, missing] of pairs) {
+        const args = (path: string) => ({ path, old_text: 'a', new_text: 'b' })
+        const a = await call(limited, tool, args(hidden!))
+        const b = await call(limited, tool, args(missing!))
+        expect(a.ok).toBe(false)
+        expect(a.text).toBe(b.text.replace(missing!, hidden!))
+      }
+    }
+    const parent = await call(limited, 'create_page', {
+      parent: 'secret',
+      title: 'X',
+      content: '',
+    })
+    const none = await call(limited, 'create_page', { parent: 'nothing', title: 'X', content: '' })
+    expect(parent.text).toBe(none.text.replace('nothing', 'secret'))
+  })
+
+  test('moving out of a read-only space and into it both fail', async () => {
+    const open = await pages.createPage({ spaceId: target('Open').space.id, title: 'Mover' }, OWNER)
+    const library = await pages.createPage(
+      { spaceId: target('Library').space.id, title: 'Book' },
+      OWNER,
+    )
+    const into = await call(limited, 'move_page', { path: open.path, new_parent: 'library' })
+    const under = await call(limited, 'move_page', { path: open.path, new_parent: library.path })
+    const out = await call(limited, 'move_page', { path: library.path, new_parent: 'open' })
+    const hidden = await call(limited, 'move_page', { path: open.path, new_parent: 'secret' })
+    for (const result of [into, under, out]) {
+      expect(result.ok).toBe(false)
+      expect(result.text).toContain('You can read "Library", but not change it.')
+    }
+    expect(hidden.text).toStartWith('No space or page at "secret"')
+    expect((await pages.getPage(open.id)).path).toBe(open.path)
+    expect((await pages.getPage(library.id)).path).toBe(library.path)
+  })
+
+  test('a read-only login sees no write tools, and calling one still changes nothing', async () => {
+    const reader = await connect(
+      (await createToken('Reader', { default: 'read', spaces: {} })).token,
+    )
+    const { tools } = await reader.listTools()
+    expect(tools.length).toBeGreaterThan(0)
+    expect(tools.every(tool => tool.annotations?.readOnlyHint === true)).toBe(true)
+    expect(tools.map(tool => tool.name)).toContain('get_page')
+    expect(reader.getInstructions()).toContain('You cannot change anything')
+
+    const count = async () => (await pages.listPages()).length
+    const before = await count()
+    const spaces = (await pages.listSpaces()).length
+    for (const [name, args] of [
+      ['create_page', { parent: 'open', title: 'Sneaky', content: 'x' }],
+      ['create_space', { name: 'Sneaky' }],
+      ['delete_page', { path: target('Open').path }],
+      ['capture_note', { title: 'Sneaky', content: 'x' }],
+    ] as const) {
+      expect((await attempt(reader, name, args)).ok).toBe(false)
+    }
+    expect(await count()).toBe(before)
+    expect((await pages.listSpaces()).length).toBe(spaces)
+  })
+
+  test('a change in the settings applies to the next call', async () => {
+    const { id, token } = await createToken('Changing')
+    const client = await connect(token)
+    const names = async () =>
+      (await call(client, 'list_spaces')).data.map((space: { name: string }) => space.name)
+    expect(await names()).toContain('Secret')
+
+    const secret = target('Secret').space.id
+    const changed = await patch(`/api/ai/tokens/${id}`, {
+      access: { default: 'write', spaces: { [secret]: 'none' } },
+    })
+    expect(changed.status).toBe(200)
+    expect((await changed.json()).access).toEqual({
+      default: 'write',
+      spaces: { [secret]: 'none' },
+    })
+    expect(await names()).not.toContain('Secret')
+
+    // A new name applies to the next change; older ones keep theirs.
+    const created = await call(client, 'create_page', {
+      parent: 'open',
+      title: 'Renamed',
+      content: '',
+    })
+    expect((await patch(`/api/ai/tokens/${id}`, { name: 'Changed' })).status).toBe(200)
+    await call(client, 'append_to_page', { path: created.data.path, heading: 'A', content: 'b' })
+    const history = await call(client, 'get_page_history', { path: created.data.path })
+    expect(history.data.versions.map((v: { author: string }) => v.author)).toEqual([
+      'Changed',
+      'Changing',
+    ])
+  })
+
+  test('the token API checks names and levels', async () => {
+    const { id } = await createToken('Second')
+    expect((await patch(`/api/ai/tokens/${id}`, { name: 'Cursor' })).status).toBe(400)
+    expect((await patch(`/api/ai/tokens/${id}`, { name: 'You' })).status).toBe(400)
+    expect((await patch('/api/ai/tokens/999999', { name: 'Ghost' })).status).toBe(404)
+    const bad = await patch(`/api/ai/tokens/${id}`, { access: { default: 'all', spaces: {} } })
+    expect(bad.status).toBe(400)
+    const missing = await app.request('/api/ai/tokens', {
+      method: 'POST',
+      headers: { ...browser, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Broken', access: { spaces: {} } }),
+    })
+    expect(missing.status).toBe(400)
+    const list = await (await app.request('/api/ai/tokens', { headers: browser })).json()
+    expect(list.find((t: { id: number }) => t.id === id).access).toEqual(FULL_ACCESS)
+    expect(list.some((t: { name: string }) => t.name === 'Broken')).toBe(false)
+  })
+
+  test('save_conversation into a read-only Conversations says so and makes no second one', async () => {
+    const found = await pages.resolve('conversations')
+    const conversations =
+      found?.kind === 'space' ? found.space : await pages.createSpace('Conversations')
+    const client = await connect(
+      (await createToken('Archivist', { default: 'write', spaces: { [conversations.id]: 'read' } }))
+        .token,
+    )
+    const result = await call(client, 'save_conversation', { title: 'Plan', content: 'x' })
+    expect(result.ok).toBe(false)
+    expect(result.text).toContain('You can read "Conversations", but not change it.')
+    expect(result.text).toContain('Settings → AI access')
+    const slugs = (await pages.listSpaces()).map(space => space.slug)
+    expect(slugs.filter(slug => slug.startsWith('conversations'))).toEqual(['conversations'])
+  })
+
+  test('a new space follows the default', async () => {
+    const reader = await connect(
+      (await createToken('Default Reader', { default: 'read', spaces: {} })).token,
+    )
+    const blind = await connect(
+      (
+        await createToken('Default None', {
+          default: 'none',
+          spaces: { [target('Open').space.id]: 'write' },
+        })
+      ).token,
+    )
+    await pages.createSpace('Brand New')
+    const listed = async (client: Client) =>
+      (await call(client, 'list_spaces')).data.map((space: { name: string }) => space.name)
+    expect(await listed(reader)).toContain('Brand New')
+    expect(await listed(blind)).toEqual(['Open'])
+    const refused = await call(blind, 'create_page', {
+      parent: 'brand-new',
+      title: 'X',
+      content: '',
+    })
+    expect(refused.text).toStartWith('No space or page at')
+  })
+
+  test('the instructions name what the login can do, never the hidden space', () => {
+    expect(instructions).toContain('You can only read: "Library".')
+    expect(instructions).toContain('"Open"')
+    expect(instructions).not.toContain('Secret')
+    expect(cursor.getInstructions()).not.toContain('limited')
   })
 })
