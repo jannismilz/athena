@@ -6,6 +6,8 @@
 
 /* biome-ignore-all lint/style/noDescendingSpecificity: rules are grouped by feature, not by specificity */
 
+/* tokens:start */
+/* Written by "bun run tokens" from design/tokens.json. Change it there. */
 :root {
   color-scheme: light;
   --bg: #f3f4f1;
@@ -13,18 +15,20 @@
   --surface-2: #eaece7;
   --border: #d9dcd6;
   --border-strong: #c2c7bf;
+  --border-control: #828a84;
   --text: #141715;
   --text-2: #565d58;
   --text-3: #858c86;
   --accent: #146b5c;
   --accent-ink: #0e5348;
   --accent-soft: rgb(20 107 92 / 0.1);
+  --on-accent: #fbfbfa;
   --good: #146b5c;
   --warning: #a86a00;
   --critical: #b3261e;
+  --on-critical: #ffffff;
   --add: rgb(20 107 92 / 0.12);
   --del: rgb(179 38 30 / 0.1);
-  /* Code colors: at least 4.5:1 on --surface-2, here and in both dark blocks. */
   --code-keyword: #8b2f8f;
   --code-string: #356a10;
   --code-number: #9c4a00;
@@ -32,14 +36,31 @@
   --code-title: #1d5a96;
   --code-attr: #7f5600;
   --hover: rgb(20 23 21 / 0.05);
+  --overlay: rgb(10 12 10 / 0.35);
+  --paper: #ffffff;
   --shadow: 0 1px 2px rgb(20 23 21 / 0.04);
   --shadow-pop: 0 8px 28px rgb(20 23 21 / 0.14), 0 1px 3px rgb(20 23 21 / 0.08);
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-base: 15px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --radius-sm: 4px;
   --radius: 6px;
-  --mono:
-    ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas,
-    monospace;
+  --radius-lg: 10px;
+  --radius-full: 999px;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --sidebar: 264px;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -50,15 +71,18 @@
     --surface-2: #0a0c0a;
     --border: #262a27;
     --border-strong: #363c38;
+    --border-control: #667069;
     --text: #e9ece8;
     --text-2: #a3ada6;
     --text-3: #6f7a73;
     --accent: #45a894;
     --accent-ink: #63c0ad;
     --accent-soft: rgb(69 168 148 / 0.14);
+    --on-accent: #0a0c0a;
     --good: #45a894;
     --warning: #e0b341;
     --critical: #f2b8b5;
+    --on-critical: #1a0705;
     --add: rgb(69 168 148 / 0.16);
     --del: rgb(242 184 181 / 0.12);
     --code-keyword: #d39be6;
@@ -68,6 +92,8 @@
     --code-title: #86b8ea;
     --code-attr: #dcc06a;
     --hover: rgb(233 236 232 / 0.06);
+    --overlay: rgb(10 12 10 / 0.35);
+    --paper: #ffffff;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
   }
@@ -80,15 +106,18 @@
   --surface-2: #0a0c0a;
   --border: #262a27;
   --border-strong: #363c38;
+  --border-control: #667069;
   --text: #e9ece8;
   --text-2: #a3ada6;
   --text-3: #6f7a73;
   --accent: #45a894;
   --accent-ink: #63c0ad;
   --accent-soft: rgb(69 168 148 / 0.14);
+  --on-accent: #0a0c0a;
   --good: #45a894;
   --warning: #e0b341;
   --critical: #f2b8b5;
+  --on-critical: #1a0705;
   --add: rgb(69 168 148 / 0.16);
   --del: rgb(242 184 181 / 0.12);
   --code-keyword: #d39be6;
@@ -98,8 +127,15 @@
   --code-title: #86b8ea;
   --code-attr: #dcc06a;
   --hover: rgb(233 236 232 / 0.06);
+  --overlay: rgb(10 12 10 / 0.35);
+  --paper: #ffffff;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+}
+/* tokens:end */
+
+:root {
+  --sidebar: 264px;
 }
 
 /* ── Base ────────────────────────────────────────────────────────────────── */

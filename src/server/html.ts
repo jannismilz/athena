@@ -14,10 +14,47 @@ export function escapeHtml(value: string): string {
 }
 
 const STYLE = `
-:root { color-scheme: light dark; --bg: #f3f4f1; --surface: #fbfbfa; --border: #d9dcd6;
-  --text: #141715; --text-2: #565d58; --accent: #146b5c; --critical: #b3261e; }
-@media (prefers-color-scheme: dark) { :root { --bg: #101210; --surface: #181b19;
-  --border: #262a27; --text: #e9ece8; --text-2: #a3ada6; --accent: #45a894; --critical: #f2b8b5; } }
+/* tokens:start */
+/* Written by "bun run tokens" from design/tokens.json. Change it there. */
+:root {
+  color-scheme: light dark;
+  --bg: #f3f4f1;
+  --surface: #fbfbfa;
+  --border: #d9dcd6;
+  --border-control: #828a84;
+  --text: #141715;
+  --text-2: #565d58;
+  --accent: #146b5c;
+  --accent-ink: #0e5348;
+  --on-accent: #fbfbfa;
+  --critical: #b3261e;
+  --hover: rgb(20 23 21 / 0.05);
+  --shadow: 0 1px 2px rgb(20 23 21 / 0.04);
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-base: 15px;
+  --text-xl: 20px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101210;
+    --surface: #181b19;
+    --border: #262a27;
+    --border-control: #667069;
+    --text: #e9ece8;
+    --text-2: #a3ada6;
+    --accent: #45a894;
+    --accent-ink: #63c0ad;
+    --on-accent: #0a0c0a;
+    --critical: #f2b8b5;
+    --hover: rgb(233 236 232 / 0.06);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  }
+}
+/* tokens:end */
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg);
   color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
