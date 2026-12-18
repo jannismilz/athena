@@ -37,12 +37,43 @@ let queue: Promise<unknown> = Promise.resolve()
 let counter = 0
 const cache = new Map<string, Diagram>()
 
+/**
+ * Mermaid's "base" theme, colored with the tokens of the theme on screen, so a diagram looks
+ * like the page around it. Mermaid derives the colors it is not given from these. It needs hex
+ * values, which is what these tokens are.
+ */
+function themeVariables(theme: 'light' | 'dark'): Record<string, string | boolean> {
+  const style = getComputedStyle(document.documentElement)
+  const token = (name: string) => style.getPropertyValue(name).trim()
+  return {
+    darkMode: theme === 'dark',
+    background: token('--surface'),
+    primaryColor: token('--surface-2'),
+    primaryTextColor: token('--text'),
+    primaryBorderColor: token('--border-control'),
+    secondaryColor: token('--bg'),
+    secondaryTextColor: token('--text'),
+    secondaryBorderColor: token('--border-strong'),
+    tertiaryColor: token('--surface'),
+    tertiaryTextColor: token('--text-2'),
+    tertiaryBorderColor: token('--border-strong'),
+    lineColor: token('--text-2'),
+    textColor: token('--text'),
+    noteBkgColor: token('--bg'),
+    noteTextColor: token('--text'),
+    noteBorderColor: token('--border-strong'),
+    fontFamily: token('--sans'),
+    fontSize: '14px',
+  }
+}
+
 async function draw(source: string, theme: 'light' | 'dark'): Promise<Diagram> {
   const mermaid = await load()
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
-    theme: theme === 'dark' ? 'dark' : 'default',
+    theme: 'base',
+    themeVariables: themeVariables(theme),
   })
   try {
     counter += 1

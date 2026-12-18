@@ -44,13 +44,13 @@ const STYLE = `
     --surface: #181b19;
     --border: #262a27;
     --border-control: #667069;
-    --text: #e9ece8;
+    --text: #eaece7;
     --text-2: #a3ada6;
     --accent: #45a894;
     --accent-ink: #63c0ad;
-    --on-accent: #0a0c0a;
-    --critical: #f2b8b5;
-    --hover: rgb(233 236 232 / 0.06);
+    --on-accent: #071009;
+    --critical: #ef8a80;
+    --hover: rgb(234 236 231 / 0.06);
     --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   }
 }

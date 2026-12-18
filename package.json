@@ -17,7 +17,8 @@
     "format": "biome check --write .",
     "test": "bun test",
     "e2e": "playwright test",
-    "tokens": "bun scripts/tokens.ts"
+    "tokens": "bun scripts/tokens.ts",
+    "screenshots": "bun scripts/screenshots.ts"
   },
   "dependencies": {
     "@hono/mcp": "^0.4.0",
