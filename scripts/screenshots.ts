@@ -489,7 +489,7 @@ try {
   for (const theme of THEMES) {
     const ctx = await context(browser, theme, 1280, state, 2)
     await ctx.pages()[0]?.close()
-    for (const name of ['page', 'palette', 'ai-access']) {
+    for (const name of ['page', 'palette', 'ai-access', 'history']) {
       const view = VIEWS.find(v => v.name === name)!
       const shot = await ctx.newPage()
       await shot.setViewportSize({ width: 1280, height: 800 })
