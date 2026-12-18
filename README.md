@@ -1,45 +1,135 @@
-<h1>
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/wordmark-dark.svg">
-    <img src="design/wordmark.svg" alt="Athena" height="40">
+    <img src="design/wordmark.svg" alt="Athena" height="44">
   </picture>
-</h1>
+</p>
 
-**A personal wiki that you and your AI both write to.**
+<h1 align="center">A personal wiki your AI writes to</h1>
 
-Athena is a small wiki with an MCP server built in. You browse and edit pages in
-the browser like in Notion. Claude, ChatGPT or Cursor search the same pages,
-read them, and file new ones back. Every page is plain Markdown in Postgres, and
-the history shows who changed what, you or which AI.
+<p align="center">
+  Athena is a small wiki with an MCP server built in. You browse and edit pages in the browser<br>
+  like in Notion. Claude, ChatGPT or Cursor search the same pages, read them,<br>
+  and file what you tell them back as plain Markdown.
+</p>
+
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#connect-your-ai"><b>Connect your AI</b></a> ·
+  <a href="#reference"><b>Reference</b></a> ·
+  <a href="https://jannismilz.github.io/athena/"><b>Website</b></a>
+</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/page-dark.png">
   <img src="design/screenshots/page-light.png" alt="Athena with a page open: the page tree on the left, a table, a diagram and code in the middle, the outline on the right.">
 </picture>
 
+## What you get
+
+Most AI memory is a store you cannot open. This one is a wiki you can open, edit and search
+yourself.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Two kinds of search</b><br>
+      Exact terms go to the full-text index, vague questions go to the vector index, and
+      reciprocal rank fuses the two lists. Neither can bury the other's hits.
+    </td>
+    <td width="50%" valign="top">
+      <b>An editor you would use anyway</b><br>
+      Spaces with subpages, slash commands, code, diagrams, autosave, a trash, PDF export, light
+      and dark. If an AI changed a page while you were typing, you choose between your text and
+      theirs.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>History names the AI</b><br>
+      Every AI write is its own version, with a diff and a restore button. The name comes from
+      the login you approved, never from what the model says about itself.
+    </td>
+    <td valign="top">
+      <b>Appends, not rewrites</b><br>
+      Adding one fact adds one paragraph, and the rest of the page stays as you wrote it. A full
+      rewrite must name the version it read, so an AI cannot overwrite text it has not seen.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>Permissions per space</b><br>
+      Each AI login has a name and a level: no access, read, or read and write. Set one for all
+      spaces and exceptions per space. A space an AI may not see does not exist for it.
+    </td>
+    <td valign="top">
+      <b>Nothing to escape from</b><br>
+      Plain Markdown in Postgres, self-hosted, Apache 2.0. One <code>pg_dump</code> is a
+      complete backup, uploads included.
+    </td>
+  </tr>
+</table>
+
+## Day to day
+
+You talk normally. The assistant picks the tool and the place, and leaves a page you can open
+yourself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/example-dark.svg">
+  <img src="design/example.svg" alt="You tell the assistant that backups move to the second site. It adds the sentence under Decisions on the Infrastructure page, and the history names Claude." width="760">
+</picture>
+
+More of the same:
+
+| You say | The assistant calls | What happens |
+|---|---|---|
+| "The API limit is 100 requests a minute, write that down." | `append_to_page` | One line under *Limits* in `work/api`. The rest of the page stays untouched |
+| "Staging runs on db-2 now, not db-1." | `get_page`, `edit_page` | Replaces that one passage in `work/infrastructure` |
+| "What did we decide about the queue retry policy?" | `search_knowledge` | Finds nothing and says so. Statistics list the search, so you see what your wiki is missing |
+| "That was a useful debugging session, keep it." | `save_conversation` | A summary at `conversations/2026-12/queue-backlog` |
+| "Remind me to look at the firewall rules sometime." | `capture_note` | A note in the *Inbox* space, for you to file later |
+
+<details>
+<summary>What the first call looks like</summary>
+
+The assistant sends this to `append_to_page`:
+
+```json
+{
+  "path": "work/infrastructure",
+  "heading": "Decisions",
+  "content": "Backups move to the second site once vault-2 is replaced."
+}
+```
+
+Athena adds the sentence at the end of the *Decisions* section, or creates the heading at the
+end of the page if it is missing. It normalizes the Markdown and stores a version under the
+login's name.
+
+</details>
+
+Afterwards the history shows who wrote what, with a diff, and you can restore any version:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/history-dark.png">
+  <img src="design/screenshots/history-light.png" alt="The history of the Infrastructure page: a version by Claude, marked AI, with the added sentence in a diff, and the version you created.">
+</picture>
+
+## How it fits together
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/architecture-dark.svg">
   <img src="design/architecture.svg" alt="The browser and AI clients reach the wiki process, which uses the embedding model tei and stores everything in Postgres with pgvector." width="760">
 </picture>
 
-One process serves the wiki, the API, the MCP server, the search indexer and the
-statistics. Postgres holds everything, uploads included, so one `pg_dump` is a
-complete backup.
+One process serves the wiki, the API, the MCP server, the search indexer and the statistics.
+Postgres holds everything, uploads included. Your password and the database credentials never
+leave the server.
 
-| | |
-|---|---|
-| **Get running** | [Quickstart](#quickstart) · [Connect your AI](#connect-your-ai) |
-| **Use it** | [The wiki](#the-wiki) · [Tools](#tools) · [Search](#search) |
-| **Run it for real** | [Deploy to a server](#deploy-to-a-server) · [Backups](#backups) |
-| **Reference** | [Configuration](#configuration) · [Security](#security) · [Development](#development) |
+## Install
 
-> **v2 starts empty.** Nothing migrates from v1, the Wiki.js version on `main`.
-> v2 runs as the compose project `athena-v2` with its data in `../data-v2`, so it
-> can run next to v1 while you try it.
-
----
-
-## Quickstart
+You need Docker and about ten minutes. Claude.ai also needs a domain with TLS to reach it.
 
 ```bash
 git clone https://github.com/jannismilz/athena.git
@@ -50,33 +140,44 @@ $EDITOR .env          # PUBLIC_URL, WIKI_PASSWORD (16+ characters), POSTGRES_PAS
 docker compose up -d
 ```
 
-No container publishes a port. To try it locally, add a temporary mapping to the
-`wiki` service and set `PUBLIC_URL=http://localhost:3000` and `TRUST_PROXY=0`:
+1. **Fill in three values.** `PUBLIC_URL`, `WIKI_PASSWORD` with 16 characters or more, and
+   `POSTGRES_PASSWORD`.
+2. **Bring the stack up.** Three containers start: the wiki, the embedding model and Postgres.
+   On first start TEI downloads the model, a few hundred MB. Saving and keyword search work
+   right away, and search by meaning starts once the model is loaded.
+3. **Log in and create a space.** Open `PUBLIC_URL`, log in with `WIKI_PASSWORD` and write
+   your first page.
+4. **Connect your assistant.** See the next section.
+
+No container publishes a port. To try it locally, add a temporary mapping to the `wiki`
+service and set `PUBLIC_URL=http://localhost:3000` and `TRUST_PROXY=0`:
 
 ```yaml
     ports: ['127.0.0.1:3000:3000']
 ```
 
-Open the address, log in with `WIKI_PASSWORD`, and create your first space.
+> [!WARNING]
+> Athena makes no backups by itself. Set up [backups](#backups) before you put real content
+> into it.
 
-On first start TEI downloads the embedding model, a few hundred MB. Saving and
-keyword search work right away; search by meaning starts once the model is
-loaded.
+> [!NOTE]
+> **v2 starts empty.** Nothing migrates from v1, the Wiki.js version on `main`. v2 runs as the
+> compose project `athena-v2` with its data in `../data-v2`, so it can run next to v1 while you
+> try it.
+
+For a real server, see [Deploy to a server](#deploy-to-a-server).
 
 ## Connect your AI
 
-The MCP endpoint is `PUBLIC_URL` plus `/mcp`, for example
-`https://wiki.example.com/mcp`.
+The MCP endpoint is `PUBLIC_URL` plus `/mcp`, for example `https://wiki.example.com/mcp`.
 
-**Claude.ai and other OAuth clients.** Add a custom connector with that URL.
-Claude opens Athena in your browser. Log in if you aren't already, give the AI a
-name, choose what it may read and write, and click **Allow**. Approved clients
-are listed under **Settings → AI access**, where you can change both or revoke
-them.
+**Claude.ai and other OAuth clients.** Add a custom connector with that URL. Claude opens
+Athena in your browser. Log in if you aren't already, give the AI a name, choose what it may
+read and write, and click **Allow**.
 
 **Cursor and other clients that send a token.** Create a named token under
-**Settings → AI access**, with the same choices. Athena shows the secret once.
-Send it as a bearer token:
+**Settings → AI access**, with the same choices. Athena shows the secret once. Send it as a
+bearer token:
 
 ```json
 {
@@ -89,33 +190,28 @@ Send it as a bearer token:
 }
 ```
 
-**Names and permissions.** Each AI login has a name and an access level: one
-for all spaces, and exceptions per space.
-
-| Level | The AI can |
-|---|---|
-| No access | Nothing. The space does not exist for it |
-| Read | Search and read pages and their history |
-| Read and write | Also create, edit, move, restore versions and move pages to the trash |
+Both kinds of login appear under **Settings → AI access**, where you can rename them, change
+what they may do, or lock them out.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/ai-access-dark.png">
   <img src="design/screenshots/ai-access-light.png" alt="The dialog for an AI login: its name, the access to all spaces, and an exception for each space.">
 </picture>
 
-For example: read everything, write in Work, never see Private. New spaces use
-the level for all spaces, so only an AI with *Read and write* there can create
-spaces. Moving a page needs write access on both sides. Logins from before
-permissions existed keep full access.
+---
 
-The history names each change after the login's name at the time, never after
-something the AI typed. A new name applies to the next change; older ones keep
-theirs. Two OAuth clients may share a name, since Claude registers again each
-time you reconnect it; token names are unique. A change to a login's name or
-access applies to its next call. Deleting a token or revoking a client locks it
-out at once.
+## Reference
 
-## The wiki
+The details, for when you run Athena for real.
+
+| | |
+|---|---|
+| **Use it** | [The wiki](#the-wiki) · [Names and permissions](#names-and-permissions) · [Tools](#tools) · [Search](#search) |
+| **Run it** | [Deploy to a server](#deploy-to-a-server) · [Backups](#backups) · [Configuration](#configuration) |
+| **Trust it** | [Security](#security) |
+| **Change it** | [Development](#development) |
+
+### The wiki
 
 - **Spaces** hold pages, and pages hold subpages. A folder is a page without
   text. Addresses follow the tree: `/p/work/servers/dns`.
@@ -176,26 +272,64 @@ typo fix and nothing else. If normalizing would change the words of a page, the
 server refuses the write. Raw HTML is kept as source and never runs. A page can hold up to 200,000
 characters; beyond that, split it into subpages.
 
-## Tools
+### Names and permissions
 
-| Read | Write |
+Each AI login has a name and an access level: one
+for all spaces, and exceptions per space.
+
+| Level | The AI can |
 |---|---|
-| `search_knowledge` | `create_space`, `create_page` |
-| `list_spaces`, `list_pages` | `edit_page` replaces one exact passage |
-| `get_page` | `append_to_page` adds under a heading |
-| `get_page_structure` | `update_page` replaces the page, needs the current `rev` |
-| `get_page_history` | `move_page`, `delete_page` (to the trash) |
-| `get_wiki_stats` | `restore_page_version` |
-| | `save_conversation`, `capture_note` |
+| No access | Nothing. The space does not exist for it |
+| Read | Search and read pages and their history |
+| Read and write | Also create, edit, move, restore versions and move pages to the trash |
 
-Tools take a path without the prefix, `work/servers/dns`. They also accept a
-`/p/...` address, a full URL or a page id.
+For example: read everything, write in Work, never see Private. New spaces use
+the level for all spaces, so only an AI with *Read and write* there can create
+spaces. Moving a page needs write access on both sides. Logins from before
+permissions existed keep full access.
 
-`update_page` requires the `rev` the AI read, so it cannot overwrite text it has
-not seen. `save_conversation` files under the *Conversations* space by month.
-`capture_note` drops a note into the *Inbox* space.
+The history names each change after the login's name at the time, never after
+something the AI typed. A new name applies to the next change; older ones keep
+theirs. Two OAuth clients may share a name, since Claude registers again each
+time you reconnect it; token names are unique. A change to a login's name or
+access applies to its next call. Deleting a token or revoking a client locks it
+out at once.
 
-## Search
+### Tools
+
+Your assistant gets 17 tools.
+
+| Reading | |
+|---|---|
+| `search_knowledge` | Keyword and semantic search, fused into one ranked list |
+| `list_spaces` | The spaces in the wiki |
+| `list_pages` | Pages in a space, with paths and timestamps |
+| `get_page` | The full Markdown of a page and its `rev` |
+| `get_page_structure` | The heading outline without the body, for deciding where things belong |
+| `get_page_history` | The versions of a page and who made each one |
+| `get_wiki_stats` | Size, activity and searches that found nothing |
+
+| Writing | |
+|---|---|
+| `create_space` | Start a new space |
+| `create_page` | Start a new page |
+| `edit_page` | Replace one exact passage and leave the rest alone |
+| `append_to_page` | Add under a heading and leave the rest alone |
+| `update_page` | Replace the page. Needs the current `rev` |
+| `move_page` | Move or rename |
+| `delete_page` | Send a page and its subpages to the trash. Only you can empty it |
+| `restore_page_version` | Bring back an earlier version |
+| `save_conversation` | File a summary in the *Conversations* space, by month |
+| `capture_note` | Drop a note into the *Inbox* space |
+
+Tools take a path without the prefix, `work/servers/dns`. They also accept a `/p/...` address,
+a full URL or a page id.
+
+`update_page` requires the `rev` the AI read, so it cannot overwrite text it has not seen.
+`edit_page` needs a passage that appears exactly once on the page. If it appears twice or not
+at all, Athena saves nothing and tells the AI why.
+
+### Search
 
 Search combines Postgres full text with vectors from `multilingual-e5-small`,
 merged by reciprocal rank fusion. The indexer runs inside the wiki process. It
@@ -220,12 +354,12 @@ EMBEDDINGS_URL=http://ollama:11434
 EMBEDDINGS_MODEL=nomic-embed-text
 ```
 
-## Deploy to a server
+### Deploy to a server
 
 A VPS with 2 GB of memory runs all three containers, the embedding model on
 CPU included.
 
-### 1. Lay it out
+#### 1. Lay it out
 
 Keep the checkout and the data side by side, never nested:
 
@@ -250,7 +384,7 @@ $EDITOR .env
 docker compose up -d --build
 ```
 
-### 2. Reverse proxy
+#### 2. Reverse proxy
 
 Route your domain to `wiki:3000` on the `athena-v2-edge` network. Only the
 `wiki` container joins it, so the proxy cannot reach Postgres. Forward
@@ -299,7 +433,7 @@ UI, pointing at service `wiki`, port `3000`.
 
 </details>
 
-### 3. Check it
+#### 3. Check it
 
 ```bash
 docker compose ps                     # all three healthy or running
@@ -308,7 +442,7 @@ docker compose logs -f wiki           # "listening", then the indexer
 
 Log in, create a page, connect your AI and ask it to find that page.
 
-## Backups
+### Backups
 
 **Athena v2 makes no backups by itself. Set them up before you put real content
 into it.** v1's hourly backup container does not carry over.
@@ -332,7 +466,7 @@ docker compose up -d
 Try a restore once before you rely on the dumps. The search index comes back
 with the dump; if you skip it, the indexer rebuilds it.
 
-## Configuration
+### Configuration
 
 | Variable | Default | |
 |---|---|---|
@@ -349,44 +483,49 @@ with the dump; if you skip it, the indexer rebuilds it.
 | `ATHENA_EDGE_EXTERNAL` | `false` | `true` when the platform owns that network |
 | `TZ` | `UTC` | |
 
-## Security
+### Security
 
-- One user, one password. Athena refuses to start with a password under 16
-  characters.
-- Five wrong passwords lock an address for 15 minutes, doubling up to 24 hours.
-  After 20 failures in an hour from anywhere, Athena accepts one attempt every
-  10 seconds. The counters live in Postgres, so a restart does not reset them.
-- The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything
-  else on the edge network could reach the wiki directly and forge it, so keep
-  that network to the proxy where you can.
-- Sessions are signed `HttpOnly` cookies that last 30 days. The signing key
-  depends on the password, so changing it ends every session.
+**Your login**
+
+- One user, one password. Athena refuses to start with a password under 16 characters.
+- Five wrong passwords lock an address for 15 minutes, doubling up to 24 hours. After 20
+  failures in an hour from anywhere, Athena accepts one attempt every 10 seconds. The counters
+  live in Postgres, so a restart does not reset them.
+- The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything else on the edge
+  network could reach the wiki directly and forge it, so keep that network to the proxy where
+  you can.
+- Sessions are signed `HttpOnly` cookies that last 30 days. The signing key depends on the
+  password, so changing it ends every session.
 - The server accepts writes from browsers only from its own origin.
-- OAuth clients register themselves but cannot do anything until you click
-  **Allow**. Token secrets are stored as hashes.
-- What an AI may do belongs to its login, not to the OAuth scope, so a client
-  cannot ask for more than you gave it. Every request reads it again. A stored
-  value that cannot be read counts as no access, never as full access.
-- A space an AI has no access to does not exist for it: not in lists, search,
-  statistics or history, and a page there gives the same answer as a missing
-  page, also by an old address or its id. Its name is never mentioned to it,
-  except *Conversations* and *Inbox*, which the tools name themselves.
-- Two limits remain. If a page the AI can read links to a hidden page, the AI
-  sees that link's text and address, since they are part of the text it reads.
-  And what an AI has already read, it has read: removing access does not take
-  it back.
-- Uploads need a login. Only PNG, JPEG, GIF, WebP and AVIF, recognized by their
-  bytes, display inline. Everything else, SVG included, downloads.
-- Raw HTML in pages shows as source and never runs. The app sends a strict
-  Content Security Policy.
-- Diagrams are drawn as images. Whatever a diagram contains, it cannot run
-  scripts, load anything or change the page; the cost is that links in a
-  diagram are not clickable.
-- Pages show only uploaded images. An image from another server would let a
-  page an AI wrote send data elsewhere the moment you open it, so the browser
-  does not load it. Upload the image instead.
 
-## Development
+**What an AI can reach**
+
+- OAuth clients register themselves but cannot do anything until you click **Allow**. Athena
+  stores token secrets as hashes.
+- What an AI may do belongs to its login, not to the OAuth scope, so a client cannot ask for
+  more than you gave it. Every request reads it again. A stored value that cannot be read
+  counts as no access, never as full access.
+- A space an AI has no access to does not exist for it: not in lists, search, statistics or
+  history, and a page there gives the same answer as a missing page, also by an old address or
+  its id. Its name is never mentioned to it, except *Conversations* and *Inbox*, which the
+  tools name themselves.
+- Two limits remain. If a page the AI can read links to a hidden page, the AI sees that link's
+  text and address, since they are part of the text it reads. And what an AI has already read,
+  it has read. Removing access does not take it back.
+
+**What a page can do**
+
+- Uploads need a login. Only PNG, JPEG, GIF, WebP and AVIF, recognized by their bytes, display
+  inline. Everything else, SVG included, downloads.
+- Raw HTML in pages shows as source and never runs. The app sends a strict Content Security
+  Policy.
+- Athena draws diagrams as images. Whatever a diagram contains, it cannot run scripts, load
+  anything or change the page. The cost is that links in a diagram are not clickable.
+- Pages show only uploaded images. An image from another server would let a page an AI wrote
+  send data elsewhere the moment you open it, so the browser does not load it. Upload the
+  image instead.
+
+### Development
 
 You need Bun 1.3 or later and a Postgres with pgvector for the tests:
 
