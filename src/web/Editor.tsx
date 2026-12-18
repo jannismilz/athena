@@ -1,11 +1,12 @@
 /**
  * The page editor: the shared Markdown schema plus UI only (placeholder, slash menu,
- * selection toolbar, table toolbar, drag handle, file paste and drop).
+ * selection toolbar, table toolbar, drag handle, Markdown paste, file paste and drop).
  */
 
 import { type Editor, Extension } from '@tiptap/core'
 import DragHandle from '@tiptap/extension-drag-handle-react'
 import { Placeholder } from '@tiptap/extensions'
+import { Slice } from '@tiptap/pm/model'
 import { NodeSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
@@ -109,6 +110,14 @@ export function usePageEditor(markdown: string, onChange: () => void) {
     content: parse(markdown),
     editorProps: {
       attributes: { class: 'prose', 'aria-label': 'Page text', spellcheck: 'true' },
+      // Pasted plain text is read as Markdown, and ProseMirror fits it in at the cursor as it
+      // does pasted HTML. It does not ask in code blocks or when HTML is pasted. For Ctrl+Shift+V
+      // (`plain`) and blank text we return nothing, which keeps ProseMirror's own plain-text
+      // paste (the type says Slice, but it checks for none).
+      clipboardTextParser: (text, _context, plain, view) => {
+        const doc = plain ? null : view.state.schema.nodeFromJSON(parse(text))
+        return (doc?.childCount ? new Slice(doc.content, 0, 0) : null) as Slice
+      },
       handlePaste: (view, event) => {
         const files = [...(event.clipboardData?.files ?? [])]
         if (!files.length) return false
