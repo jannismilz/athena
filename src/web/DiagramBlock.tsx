@@ -12,7 +12,7 @@ import {
   useEditorState,
 } from '@tiptap/react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { type Diagram, DiagramError, drawDiagram } from './diagram.ts'
 import { languageOf } from './highlight.ts'
 import { useResolvedTheme } from './theme.ts'
@@ -101,7 +101,9 @@ export function DiagramView({ node, editor, getPos, header }: Props) {
   const empty = !source.trim()
 
   // A click on the diagram puts the cursor into the source. A native listener, because
-  // ProseMirror handles the mousedown before React would see it.
+  // ProseMirror handles the mousedown before React would see it. All of it happens before the
+  // listener returns, so a key pressed right after the click lands in the source: Tiptap's
+  // focus() waits for the next frame, and React would show the source only after the event.
   const figure = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = figure.current
@@ -114,11 +116,10 @@ export function DiagramView({ node, editor, getPos, header }: Props) {
       if (typeof pos !== 'number') return
       const end = pos + editor.state.doc.nodeAt(pos)!.nodeSize
       if (editor.isFocused && from > pos && to < end) return
-      editor
-        .chain()
-        .focus()
-        .setTextSelection(pos + 1)
-        .run()
+      flushSync(() => {
+        editor.commands.setTextSelection(pos + 1)
+        editor.view.focus()
+      })
     }
     element.addEventListener('mousedown', down)
     return () => element.removeEventListener('mousedown', down)

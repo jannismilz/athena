@@ -62,6 +62,35 @@ test('a click opens the source with a live preview, and the edit is saved', asyn
   await expect(page.locator('.tiptap')).toBeFocused()
 })
 
+test('keys right after the click land in the source, even when frames come late', async ({
+  page,
+}) => {
+  // A busy machine draws frames late. Nothing between the click and the first key may wait
+  // for one: the editor once took the focus a frame after the click, and the keys went to the
+  // page instead.
+  await page.addInitScript(() => {
+    const frame = window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = callback => {
+      const id = frame(() => {})
+      setTimeout(() => frame(callback), 500)
+      return id
+    }
+  })
+  const created = await openNewPage(page, 'Diagram click and type', FLOWCHART)
+  await expect(page.locator('.diagram img')).toBeVisible()
+
+  await page.locator('.diagram img').click()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await page.keyboard.type(' --> C')
+  await page.keyboard.press('Escape')
+
+  await expect(page.locator('.diagram-block.editing')).toHaveCount(0)
+  await expect(page.locator('.status')).toHaveText('Saved', { timeout: 10_000 })
+  const stored = await api(page, 'GET', `/pages/${created.id}`)
+  expect(stored.markdown).toContain('```mermaid\nflowchart LR\n  A[Start] --> B[End] --> C\n```\n')
+})
+
 test('the keyboard moves into the source, and Done leaves it', async ({ page }) => {
   await openNewPage(page, 'Diagram keys', `Above\n\n${FLOWCHART}\nBelow\n`)
   const source = page.locator('.diagram-block pre')
