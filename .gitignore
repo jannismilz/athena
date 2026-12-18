@@ -11,3 +11,7 @@ data/
 *.dump
 
 .DS_Store
+
+# Every view at three widths, written by `bun run screenshots`. Only the pictures the README
+# and the website use are committed.
+design/screenshots/views/

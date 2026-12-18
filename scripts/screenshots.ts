@@ -6,6 +6,7 @@
  *
  *   design/screenshots/views/   every view, light and dark, at 1440, 1024 and 390 px (not committed)
  *   design/screenshots/         the few pictures the README and the website show (committed)
+ *   website/index.html          the page picture, embedded, since the website is one file
  *
  * The demo content is fixed text below, so two runs give the same pictures apart from clock
  * times. `--out <dir>` writes somewhere else, for a before and after comparison.
@@ -13,7 +14,7 @@
  * Environment: E2E_DATABASE_URL, E2E_PORT and E2E_PASSWORD, as in playwright.config.ts.
  */
 
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type Browser, type BrowserContext, chromium, type Page } from '@playwright/test'
 
@@ -26,11 +27,12 @@ const PASSWORD = process.env.E2E_PASSWORD ?? 'e2e-password-1234567'
 const WIDTHS = [1440, 1024, 390] as const
 const THEMES = ['light', 'dark'] as const
 type Theme = (typeof THEMES)[number]
+const SHOTS_START = '<!-- screenshots:start -->'
+const SHOTS_END = '<!-- screenshots:end -->'
 
 // ── Demo content ────────────────────────────────────────────────────────────
 
-const INFRASTRUCTURE = `One small server runs everything. This page says what is on it, how a request gets
-there, and what was decided along the way.
+const INFRASTRUCTURE = `One small server runs everything. This page says what is on it, how a request gets there, and what was decided along the way.
 
 ## Overview
 
@@ -267,6 +269,14 @@ const VIEWS: { name: string; open: (page: Page, width: number) => Promise<void> 
     },
   },
   {
+    name: 'diagram-edit',
+    open: async page => {
+      await page.goto(`${BASE}/p/work/infrastructure`)
+      await page.locator('.diagram img').click()
+      await page.locator('.diagram-block.editing').waitFor()
+    },
+  },
+  {
     name: 'sidebar',
     open: async (page, width) => {
       await page.goto(`${BASE}/p/work/infrastructure`)
@@ -404,6 +414,30 @@ async function serverPages(browser: Browser, state: object, views: string): Prom
   }
 }
 
+/**
+ * The website is one file, so its screenshot is inside it: writes the page picture of both
+ * themes into website/index.html, between the screenshot markers. CSS shows the one that fits.
+ */
+async function embed(): Promise<void> {
+  const file = join(ROOT, 'website/index.html')
+  const html = await readFile(file, 'utf8')
+  const start = html.indexOf(SHOTS_START)
+  const end = html.indexOf(SHOTS_END)
+  if (start < 0 || end < start) return
+  const alt =
+    'Athena with a page named Infrastructure open: the page tree on the left, a table, a diagram and code in the middle, the outline on the right.'
+  const images = await Promise.all(
+    THEMES.map(async theme => {
+      const data = await readFile(join(OUT, `page-${theme}.png`))
+      return `        <img class="shot-${theme}" width="1280" height="800" alt="${alt}" src="data:image/png;base64,${data.toString('base64')}">`
+    }),
+  )
+  await writeFile(
+    file,
+    `${html.slice(0, start + SHOTS_START.length)}\n${images.join('\n')}\n        ${html.slice(end)}`,
+  )
+}
+
 // ── Run ─────────────────────────────────────────────────────────────────────
 
 await run(['bun', 'run', 'build'])
@@ -466,6 +500,7 @@ try {
     }
     await ctx.close()
   }
+  if (outFlag < 0) await embed()
   console.log(`Written to ${OUT}`)
 } finally {
   await browser.close()

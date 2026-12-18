@@ -1,11 +1,12 @@
 /**
- * Writes design/tokens.json into the three places that use it: `bun run tokens`.
+ * Writes design/tokens.json into the places that use it: `bun run tokens`.
  *
  * Nothing imports the tokens at run time. The website is one file without a build, and the
  * server pages inline their CSS under a strict Content Security Policy. So this script writes
- * the values between two marker comments in each target and touches nothing else.
+ * the values between two marker comments in each target and touches nothing else. It also
+ * writes the architecture drawing in both themes.
  *
- * scripts/tokens.test.ts fails when a target differs from what this script would write.
+ * scripts/tokens.test.ts fails when a file differs from what this script would write.
  */
 
 import { readFile, writeFile } from 'node:fs/promises'
@@ -117,9 +118,23 @@ const SERVER_COLORS = [
   'on-accent',
   'critical',
   'hover',
-  'shadow',
+  'shadow-pop',
 ]
-const SERVER_FIXED = ['text-sm', 'text-md', 'text-base', 'text-xl', 'radius-sm', 'radius', 'sans']
+const SERVER_FIXED = [
+  'text-sm',
+  'text-md',
+  'text-base',
+  'text-lg',
+  'space-1',
+  'space-2',
+  'space-3',
+  'space-4',
+  'space-5',
+  'radius',
+  'radius-lg',
+  'sans',
+  'mono',
+]
 
 function serverBlock(tokens: Tokens): string {
   const light = {
@@ -147,23 +162,62 @@ export const TARGETS: { file: string; block: (tokens: Tokens) => string }[] = [
   { file: 'src/server/html.ts', block: serverBlock },
 ]
 
+/**
+ * The architecture drawing. design/architecture.src.svg uses the tokens as `var(--name)`. The
+ * README shows it as an image, where no stylesheet reaches, so it gets one file for each theme
+ * with the values written in. The website shows the source itself, inline, between markers.
+ */
+const DRAWING = 'design/architecture.src.svg'
+export const DRAWING_START = '<!-- architecture:start -->'
+export const DRAWING_END = '<!-- architecture:end -->'
+
+function drawingFor(source: string, values: Values): string {
+  return source.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
+    const value = values[name]
+    if (value === undefined) throw new Error(`${DRAWING}: no token named "${name}"`)
+    return value
+  })
+}
+
+/** Every file this script writes, as it should be on disk. `before` is null for a new file. */
+export async function expected(): Promise<
+  { file: string; before: string | null; after: string }[]
+> {
+  const tokens = await loadTokens()
+  const read = (file: string) => readFile(join(ROOT, file), 'utf8')
+  const drawing = await read(DRAWING)
+  const out: { file: string; before: string | null; after: string }[] = []
+  for (const { file, block } of TARGETS) {
+    const before = await read(file)
+    let after = withBlock(before, block(tokens), file)
+    if (file === 'website/index.html') {
+      const start = after.indexOf(DRAWING_START)
+      const end = after.indexOf(DRAWING_END)
+      // A page without the markers does not show the drawing.
+      if (start >= 0 && end > start)
+        after = `${after.slice(0, start + DRAWING_START.length)}\n${drawing.trim()}\n${after.slice(end)}`
+    }
+    out.push({ file, before, after })
+  }
+  for (const [file, theme] of [
+    ['design/architecture.svg', 'light'],
+    ['design/architecture-dark.svg', 'dark'],
+  ] as const) {
+    out.push({
+      file,
+      before: await read(file).catch(() => null),
+      after: drawingFor(drawing, themeValues(tokens, theme)),
+    })
+  }
+  return out
+}
+
 /** The file's text with the part between the markers replaced. */
 export function withBlock(text: string, block: string, file: string): string {
   const start = text.indexOf(START)
   const end = text.indexOf(END)
   if (start < 0 || end < start) throw new Error(`${file}: the token markers are missing`)
   return text.slice(0, start) + block + text.slice(end + END.length)
-}
-
-/** Each target as it should be on disk. */
-export async function expected(): Promise<{ file: string; before: string; after: string }[]> {
-  const tokens = await loadTokens()
-  return Promise.all(
-    TARGETS.map(async ({ file, block }) => {
-      const before = await readFile(join(ROOT, file), 'utf8')
-      return { file, before, after: withBlock(before, block(tokens), file) }
-    }),
-  )
 }
 
 if (import.meta.main) {

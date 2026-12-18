@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 276" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">How Athena fits together</title>
+  <desc id="arch-desc">Your browser and your AI clients reach one wiki process. The wiki asks the embedding model to embed text, and reads and writes pages, history, uploads and vectors in Postgres.</desc>
+  <style>
+    .node { fill: #181b19; stroke: #667069; }
+    .key { fill: rgb(69 168 148 / 0.14); stroke: #45a894; }
+    .name { fill: #eaece7; font: 600 14px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .sub { fill: #a3ada6; font: 12px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .path { fill: #a3ada6; font: 12px ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; }
+    .edge { fill: none; stroke: #667069; stroke-width: 1.5; }
+    .tip { fill: #667069; }
+  </style>
+  <defs>
+    <marker id="arch-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path class="tip" d="M0 0 8 4 0 8Z"/>
+    </marker>
+  </defs>
+
+  <rect class="node" x="1" y="17" width="196" height="56" rx="6"/>
+  <text class="name" x="99" y="41" text-anchor="middle">Browser</text>
+  <text class="sub" x="99" y="59" text-anchor="middle">you read and edit</text>
+
+  <rect class="node" x="1" y="103" width="196" height="56" rx="6"/>
+  <text class="name" x="99" y="127" text-anchor="middle">Claude, ChatGPT, Cursor</text>
+  <text class="sub" x="99" y="145" text-anchor="middle">your AI reads and writes</text>
+
+  <rect class="key" x="292" y="38" width="176" height="100" rx="6"/>
+  <text class="name" x="380" y="70" text-anchor="middle">wiki</text>
+  <text class="sub" x="380" y="92" text-anchor="middle">editor, API, MCP server,</text>
+  <text class="sub" x="380" y="110" text-anchor="middle">search and statistics</text>
+
+  <rect class="node" x="583" y="60" width="176" height="56" rx="6"/>
+  <text class="name" x="671" y="84" text-anchor="middle">tei</text>
+  <text class="sub" x="671" y="102" text-anchor="middle">embedding model</text>
+
+  <rect class="node" x="292" y="219" width="176" height="56" rx="6"/>
+  <text class="name" x="380" y="243" text-anchor="middle">postgres + pgvector</text>
+  <text class="sub" x="380" y="261" text-anchor="middle">pages, history, uploads</text>
+
+  <path class="edge" d="M197 45H250V70H286" marker-end="url(#arch-tip)"/>
+  <text class="path" x="208" y="35">/p, /api</text>
+  <path class="edge" d="M197 131H250V106H286" marker-end="url(#arch-tip)"/>
+  <text class="path" x="208" y="151">/mcp</text>
+
+  <path class="edge" d="M468 88H577" marker-end="url(#arch-tip)"/>
+  <text class="sub" x="525" y="78" text-anchor="middle">embed</text>
+
+  <path class="edge" d="M380 138V213" marker-end="url(#arch-tip)"/>
+  <text class="sub" x="392" y="181">read, write, index</text>
+</svg>
