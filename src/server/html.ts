@@ -98,10 +98,10 @@ button.secondary:hover { background: var(--hover); border-color: var(--text-2); 
 code { font-family: var(--mono); font-size: var(--text-sm); word-break: break-all; }
 `
 
-/** The logo, the same drawing as public/favicon.svg, colored by the tokens. */
+/** The logo, the owl of public/favicon.svg, colored by the tokens. */
 const MARK =
   '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6"/>' +
-  '<path d="M16 6 8 26h4l1.6-4h4.8l1.6 4h4L16 6Zm-1.2 12.5L16 15l1.2 3.5h-2.4Z"/></svg>'
+  '<path fill-rule="evenodd" d="M7.5 8l4 2.4c3-.8 6-.8 9 0l4-2.4v9.5a8.5 8.5 0 0 1-17 0ZM8.4 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM16.0 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM11.0 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM17.8 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM14.6 19.6h2.8L16 22.4Z"/></svg>'
 
 export function renderPage(title: string, body: string): string {
   return `<!doctype html>

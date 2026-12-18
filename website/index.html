@@ -8,7 +8,7 @@
 <meta property="og:title" content="Athena, a personal wiki your AI writes to">
 <meta property="og:description" content="Self-hosted. Your assistant searches, reads and writes your wiki. Every page is plain Markdown you keep.">
 <meta property="og:type" content="website">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23146b5c'/%3E%3Cpath d='M16 6 8 26h4l1.6-4h4.8l1.6 4h4L16 6Zm-1.2 12.5L16 15l1.2 3.5h-2.4Z' fill='%23fbfbfa'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23146b5c'/%3E%3Cpath fill-rule='evenodd' d='M7.5 8l4 2.4c3-.8 6-.8 9 0l4-2.4v9.5a8.5 8.5 0 0 1-17 0ZM8.4 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM16.0 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM11.0 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM17.8 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM14.6 19.6h2.8L16 22.4Z' fill='%23fbfbfa'/%3E%3C/svg%3E">
 <script>
 // Before the first paint, so a stored choice does not flash the other theme.
 try {
@@ -322,15 +322,68 @@ img, svg { display: block; max-width: 100%; height: auto; }
 .block > h3 { margin-bottom: var(--space-2); font-size: var(--text-lg); letter-spacing: -0.01em; }
 .block > h3 + p { color: var(--text-2); margin-bottom: var(--space-5); }
 
-/* --- What you get: a list, not a grid of cards ---------------------------- */
-.props { margin: 0; display: grid; gap: 0 var(--space-6); }
+/* --- What you get: each item shows the piece of the product it is about --- */
+.props { margin: 0; display: grid; gap: var(--space-4); }
 @media (min-width: 40rem) { .props { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.props > div { padding-block: var(--space-5); border-top: 1px solid var(--border); }
-.props dt { margin-bottom: var(--space-2); font-weight: 600; }
-.props dd { margin: 0; color: var(--text-2); font-size: var(--text-md); line-height: 1.6; }
-/* The first row needs no rule above it: the section already starts there. */
-.props > div:first-child { border-top: 0; padding-top: 0; }
-@media (min-width: 40rem) { .props > div:nth-child(2) { border-top: 0; padding-top: 0; } }
+.props > div {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.props dt { order: 1; padding: var(--space-4) var(--space-5) 0; font-weight: 600; }
+.props dd { order: 2; margin: 0; padding: var(--space-2) var(--space-5) var(--space-5); color: var(--text-2); font-size: var(--text-md); line-height: 1.6; }
+
+/* The specimen: a small, real-looking piece of the app. Decoration for screen readers. */
+.props dd.spec {
+  order: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-1);
+  /* All six the same height, so the titles line up across a row. */
+  height: 148px;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.spec .row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
+.spec .row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spec .dim { color: var(--text-3); font-size: var(--text-xs); white-space: nowrap; }
+.spec .chip {
+  flex: none;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.spec .box {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.spec .field { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); border-color: var(--border-control); }
+.spec .field svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--text-3); stroke-width: 1.5; }
+.spec .picked { margin-inline: calc(-1 * var(--space-2)); padding-inline: var(--space-2); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.spec .menu { width: 11rem; padding: var(--space-1); box-shadow: var(--shadow-pop); }
+.spec .menu div { padding: 2px var(--space-2); border-radius: var(--radius-sm); }
+.spec .menu .on { background: var(--accent-soft); }
+.spec .typed { color: var(--text-3); }
+.spec .diff { padding: var(--space-2) 0; font-family: var(--mono); font-size: var(--text-xs); line-height: 1.7; }
+.spec .diff div { padding-inline: var(--space-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spec .diff .add { background: var(--add); }
+.spec .diff .sign { display: inline-block; width: 1.5ch; color: var(--good); }
+.spec .num { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.spec .shell { font-family: var(--mono); font-size: var(--text-xs); }
+.spec .shell .prompt { color: var(--text-3); }
 
 /* --- How it works --------------------------------------------------------- */
 .figure { margin: 0; }
@@ -433,7 +486,7 @@ tr:last-child td { border-bottom: 0; }
 
 /* --- Install -------------------------------------------------------------- */
 /* A real sequence, so the steps are numbered. */
-.steps { list-style: none; counter-reset: step; margin: 0 0 var(--space-6); padding: 0; }
+.steps { list-style: none; counter-reset: step; margin: var(--space-6) 0 0; padding: 0; }
 .steps li {
   counter-increment: step;
   display: grid;
@@ -504,7 +557,7 @@ pre .comment { color: var(--code-comment); font-style: italic; }
 <body>
 
 <header class="wrap top">
-  <a class="brand" href="#top"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6"/><path d="M16 6 8 26h4l1.6-4h4.8l1.6 4h4L16 6Zm-1.2 12.5L16 15l1.2 3.5h-2.4Z"/></svg>Athena</a>
+  <a class="brand" href="#top"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6"/><path fill-rule="evenodd" d="M7.5 8l4 2.4c3-.8 6-.8 9 0l4-2.4v9.5a8.5 8.5 0 0 1-17 0ZM8.4 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM16.0 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM11.0 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM17.8 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM14.6 19.6h2.8L16 22.4Z"/></svg>Athena</a>
   <nav aria-label="Sections">
     <a class="optional" href="#get">What you get</a>
     <a class="optional" href="#how">How it works</a>
@@ -557,34 +610,71 @@ pre .comment { color: var(--code-comment); font-style: italic; }
           <dd>Exact terms go to the full-text index, vague questions go to the vector index,
               and the two lists are fused by reciprocal rank. Neither source can bury the
               other's hits.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="box field"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><span>what happens when a job fails</span></div>
+            <div class="row picked"><span>Queue migration</span><span class="chip">by meaning</span></div>
+            <div class="row"><span>Job runner</span><span class="chip">by keyword</span></div>
+          </dd>
         </div>
         <div>
           <dt>An editor you would use anyway</dt>
           <dd>Spaces with subpages, a Notion-like editor, autosave, a trash, PDF export and
               light and dark themes. If an AI changed a page while you were typing, you
               choose between your text and theirs.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="typed">/dia</div>
+            <div class="box menu">
+              <div class="on">Diagram</div>
+              <div>Table</div>
+              <div>Code block</div>
+            </div>
+          </dd>
         </div>
         <div>
           <dt>History names the AI</dt>
           <dd>Every AI write is its own version, with a diff and a restore button. The name
               comes from the authenticated client or token, never from what the model says
               about itself.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="row picked"><span><b>Claude</b> <span class="chip">AI</span></span><span class="dim">2 minutes ago</span></div>
+            <div class="row"><span><b>You</b></span><span class="dim">yesterday</span></div>
+            <div class="row"><span><b>Cursor</b> <span class="chip">AI</span></span><span class="dim">Monday</span></div>
+          </dd>
         </div>
         <div>
           <dt>Appends, not rewrites</dt>
           <dd>Adding one fact costs a paragraph rather than a regeneration of the whole
               document, so the rest of the page stays exactly as you wrote it. A full rewrite has to
               name the version it read, so it cannot overwrite text the AI has not seen.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="box diff">
+              <div><span class="sign"></span>## Decisions</div>
+              <div><span class="sign"></span>Staging stays small until Q3.</div>
+              <div class="add"><span class="sign">+</span>Backups move to the second site.</div>
+            </div>
+          </dd>
         </div>
         <div>
           <dt>Statistics with an opinion</dt>
           <dd>Built into the wiki. Past the page counts it lists the searches that returned
               nothing, which AI did what, and the state of the search index.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="dim">Searches that found nothing</div>
+            <div class="row"><span>queue retry policy</span><span class="num">6</span></div>
+            <div class="row"><span>mqtt broker credentials</span><span class="num">4</span></div>
+            <div class="row"><span>restore procedure</span><span class="num">3</span></div>
+          </dd>
         </div>
         <div>
           <dt>Nothing to escape from</dt>
           <dd>Plain Markdown in Postgres, self-hosted, Apache-2.0. One pg_dump is a complete
               backup, uploads included. Walk away whenever you want.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="box shell">
+              <div><span class="prompt">$</span> pg_dump athena &gt; athena.dump</div>
+              <div class="prompt"># pages, history, uploads, index</div>
+            </div>
+          </dd>
         </div>
       </dl>
     </div>
@@ -686,22 +776,18 @@ pre .comment { color: var(--code-comment); font-style: italic; }
 
           <ul class="uses">
             <li>
-              <q>Rate limit on the public API is 100 requests a minute, we should
-                write that down before someone hits it again.</q>
+              <q>The API limit is 100 requests a minute, write that down.</q>
               <div class="did">
                 <span class="tool">append_to_page</span>
                 <span>to</span>
                 <span class="path">reference/api</span>
-                <span>under</span>
-                <span class="path">## Limits</span>
               </div>
             </li>
             <li>
               <q>What did we decide about the queue retry policy?</q>
               <div class="did">
                 <span class="tool">search_knowledge</span>
-                <span>found nothing, logged the gap and offered to write</span>
-                <span class="path">projects/queue</span>
+                <span>found nothing and logged the gap</span>
               </div>
             </li>
             <li>
@@ -710,22 +796,6 @@ pre .comment { color: var(--code-comment); font-style: italic; }
                 <span class="tool">save_conversation</span>
                 <span>to</span>
                 <span class="path">conversations/2026-08/queue-backlog</span>
-              </div>
-            </li>
-            <li>
-              <q>Quick note, the staging certificate expires in March. I will
-                file it properly later.</q>
-              <div class="did">
-                <span class="tool">capture_note</span>
-                <span>to</span>
-                <span class="path">inbox/staging-certificate</span>
-              </div>
-            </li>
-            <li>
-              <q>What is missing from the wiki?</q>
-              <div class="did">
-                <span class="tool">get_wiki_stats</span>
-                <span>returned page counts, which AI did what, searches that found nothing and index state</span>
               </div>
             </li>
           </ul>
@@ -771,6 +841,19 @@ pre .comment { color: var(--code-comment); font-style: italic; }
       </div>
 
       <div>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span>Shell</span>
+            <button type="button" class="button small" id="copy">Copy</button>
+          </div>
+          <pre id="commands"><span class="comment"># clone, configure, run</span>
+git clone https://github.com/jannismilz/athena.git
+cd athena
+cp .env.example .env
+<span class="comment"># set PUBLIC_URL, WIKI_PASSWORD and POSTGRES_PASSWORD</span>
+docker compose up -d</pre>
+        </div>
+
         <ol class="steps">
           <li>
             <div>
@@ -803,19 +886,6 @@ pre .comment { color: var(--code-comment); font-style: italic; }
           </li>
         </ol>
 
-        <div class="terminal">
-          <div class="terminal-bar">
-            <span>Shell</span>
-            <button type="button" class="button small" id="copy">Copy</button>
-          </div>
-          <pre id="commands"><span class="comment"># clone, configure, run</span>
-git clone https://github.com/jannismilz/athena.git
-cd athena
-cp .env.example .env
-<span class="comment"># set PUBLIC_URL, WIKI_PASSWORD and POSTGRES_PASSWORD</span>
-docker compose up -d</pre>
-        </div>
-
         <p class="after-code">
           Athena makes no backups by itself. Everything lives in one Postgres database, so one
           <code>pg_dump</code> from cron is complete: pages, history, uploads and the search
@@ -833,7 +903,7 @@ docker compose up -d</pre>
 
 <footer class="foot">
   <div class="wrap">
-    <span class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6"/><path d="M16 6 8 26h4l1.6-4h4.8l1.6 4h4L16 6Zm-1.2 12.5L16 15l1.2 3.5h-2.4Z"/></svg>Athena</span>
+    <span class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6"/><path fill-rule="evenodd" d="M7.5 8l4 2.4c3-.8 6-.8 9 0l4-2.4v9.5a8.5 8.5 0 0 1-17 0ZM8.4 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM16.0 15.4a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0-7.6 0ZM11.0 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM17.8 15.4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0ZM14.6 19.6h2.8L16 22.4Z"/></svg>Athena</span>
     <span>Apache-2.0. Built with <a href="https://bun.sh">Bun</a>, <a href="https://tiptap.dev">Tiptap</a> and <a href="https://github.com/pgvector/pgvector">pgvector</a>.</span>
     <a href="https://github.com/jannismilz/athena">github.com/jannismilz/athena</a>
   </div>

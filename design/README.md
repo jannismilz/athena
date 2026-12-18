@@ -94,7 +94,8 @@ One ring for every control: 2px `--accent` with 2px offset.
 
 ## Logo
 
-The "A" mark is the logo everywhere. `public/favicon.svg` is the same drawing.
+The owl is the logo everywhere: Athena's owl, drawn as one shape on the accent color.
+`public/favicon.svg` is the same drawing, and so are the marks on the website and the login pages.
 
 | File | Use it on |
 |---|---|
