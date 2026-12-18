@@ -1,6 +1,6 @@
 # Improvement plans
 
-Eight plans, written 2026-12-17 against commit `f2f30fb` on `v2`. Each file stands on its own: the
+Ten plans, written 2026-12-17 against commit `f2f30fb` on `v2`. Each file stands on its own: the
 problem, the decisions, the steps with file names, the tests and when it is done.
 
 | # | Plan | Needs | New dependencies | Migration |
@@ -31,6 +31,8 @@ Work in this order, one commit (or pull request) per plan. Plan 4 also rebuilds 
   something does not work under it, the approach is wrong.
 - **Style:** no new UI library, plain CSS with the tokens in `styles.css`, a short comment for every
   decision that is not obvious. Match the file you are in.
+- **Design:** colors, sizes, spacing and radii come from `design/tokens.json`. Run `bun run tokens`
+  after changing it. See `design/README.md`.
 - **README:** update the section a change affects, in the same commit.
 
 ## Checking
@@ -46,6 +48,10 @@ Two things about this development machine:
 
 - Chromium does not start here because system libraries such as `libatk-1.0.so.0` are missing.
   `sudo bunx playwright install-deps chromium` installs them. CI already does this.
+  Without root, the libraries and a few fonts can be unpacked into `~/.cache/playwright-libs` with
+  `apt-get download` and `dpkg -x`. Then run the browser tests and `bun run screenshots` with
+  `LD_LIBRARY_PATH=~/.cache/playwright-libs/usr/lib/x86_64-linux-gnu` and
+  `FONTCONFIG_FILE=~/.cache/playwright-libs/fonts.conf`. That is how this machine is set up.
 - `bun` lives in `~/.bun/bin`, which is not on the `PATH` of non-interactive shells.
 
 In browser tests, pass functions to `page.waitForFunction`, or use `expect.poll`. A string predicate

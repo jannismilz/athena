@@ -1,4 +1,9 @@
-# Athena
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/wordmark-dark.svg">
+    <img src="design/wordmark.svg" alt="Athena" height="40">
+  </picture>
+</h1>
 
 **A personal wiki that you and your AI both write to.**
 
@@ -7,15 +12,15 @@ the browser like in Notion. Claude, ChatGPT or Cursor search the same pages,
 read them, and file new ones back. Every page is plain Markdown in Postgres, and
 the history shows who changed what, you or which AI.
 
-```
-Browser ──────── /p, /api ──┐
-Claude, Cursor ─ /mcp ──────┤
-                            ▼
-                    wiki (Bun + Hono) ──▶ tei (embedding model)
-                            │
-                            ▼
-                    postgres + pgvector
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/page-dark.png">
+  <img src="design/screenshots/page-light.png" alt="Athena with a page open: the page tree on the left, a table, a diagram and code in the middle, the outline on the right.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/architecture-dark.svg">
+  <img src="design/architecture.svg" alt="The browser and AI clients reach the wiki process, which uses the embedding model tei and stores everything in Postgres with pgvector." width="760">
+</picture>
 
 One process serves the wiki, the API, the MCP server, the search indexer and the
 statistics. Postgres holds everything, uploads included, so one `pg_dump` is a
@@ -93,6 +98,11 @@ for all spaces, and exceptions per space.
 | Read | Search and read pages and their history |
 | Read and write | Also create, edit, move, restore versions and move pages to the trash |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/ai-access-dark.png">
+  <img src="design/screenshots/ai-access-light.png" alt="The dialog for an AI login: its name, the access to all spaces, and an exception for each space.">
+</picture>
+
 For example: read everything, write in Work, never see Private. New spaces use
 the level for all spaces, so only an AI with *Read and write* there can create
 spaces. Moving a page needs write access on both sides. Logins from before
@@ -116,6 +126,12 @@ out at once.
   commands only. A name nothing has yet is offered as *Create page "…"* and
   *Create space "…"* once the search has finished. The page menu lists the same
   page commands.
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/palette-dark.png">
+    <img src="design/screenshots/palette-light.png" alt="The command palette with pages found by title and by text, and commands.">
+  </picture>
+
 - **Editing** happens in place: type `/` for blocks, select text for formatting,
   drag blocks by their handle, paste or drop images.
 - **Code blocks** are colored by language. Pick the language at the top left of
@@ -408,6 +424,11 @@ The code is one package in three folders:
 
 The browser API and the MCP tools both call the page service in
 `src/server/pages.ts`, and nothing else writes pages.
+
+Colors, type sizes, spacing and radii live in `design/tokens.json`, for the app,
+the website and the login pages alike. After changing it, run `bun run tokens`.
+`bun run screenshots` takes the pictures in this README again; it needs the
+test database and Playwright's Chromium. See [design/README.md](design/README.md).
 
 ## License
 
