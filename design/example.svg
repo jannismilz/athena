@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" role="img" aria-labelledby="ex-title ex-desc">
+  <title id="ex-title">What you said, and what is now in your wiki</title>
+  <desc id="ex-desc">You tell the assistant that backups move to the second site. It answers that the Infrastructure page already has a Decisions section and that it added the sentence there. The page now shows the new sentence under Decisions, and the history names Claude.</desc>
+  <style>
+    .card { fill: #fbfbfa; stroke: #828a84; }
+    .added { fill: rgb(20 107 92 / 0.12); }
+    .chip { fill: rgb(20 107 92 / 0.1); }
+    .rule { stroke: #d9dcd6; }
+    .label { fill: #626a64; font: 600 11px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.06em; }
+    .name { fill: #141715; font: 600 13px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .said { fill: #565d58; font: 13px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .text { fill: #141715; font: 13px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .title { fill: #141715; font: 600 17px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .ai { fill: #0e5348; font: 600 10px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .path { fill: #626a64; font: 12px ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; }
+    .sign { fill: #146b5c; font: 13px ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; }
+  </style>
+
+  <text class="label" x="1" y="12">WHAT YOU SAID</text>
+
+  <rect class="card" x="1" y="26" width="340" height="86" rx="6"/>
+  <text class="name" x="17" y="50">You</text>
+  <text class="said" x="17" y="72">Backups move to the second site once</text>
+  <text class="said" x="17" y="92">vault-2 is replaced. Write that down.</text>
+
+  <rect class="card" x="1" y="124" width="340" height="124" rx="6"/>
+  <text class="name" x="17" y="148">Assistant</text>
+  <text class="said" x="17" y="170">Infrastructure already has a Decisions</text>
+  <text class="said" x="17" y="190">section. I added it there and left the</text>
+  <text class="said" x="17" y="210">rest of the page alone.</text>
+
+  <text class="label" x="373" y="12">WHAT IS NOW IN YOUR WIKI</text>
+
+  <rect class="card" x="373" y="26" width="386" height="222" rx="6"/>
+  <text class="path" x="389" y="50">work/infrastructure</text>
+  <text class="title" x="389" y="78">Infrastructure</text>
+  <text class="name" x="389" y="106">Decisions</text>
+  <text class="text" x="389" y="128">Staging stays on the smaller instance until</text>
+  <text class="text" x="389" y="146">Q3, to keep budget for the migration.</text>
+  <rect class="added" x="374" y="156" width="384" height="46"/>
+  <text class="sign" x="379" y="175">+</text>
+  <text class="text" x="393" y="175">Backups move to the second site once</text>
+  <text class="sign" x="379" y="193">+</text>
+  <text class="text" x="393" y="193">vault-2 is replaced.</text>
+  <path class="rule" d="M373.5 214H758.5"/>
+  <text class="name" x="389" y="236">Claude</text>
+  <rect class="chip" x="437" y="224" width="22" height="16" rx="4"/>
+  <text class="ai" x="448" y="236" text-anchor="middle">AI</text>
+  <text class="path" x="743" y="236" text-anchor="end">append_to_page, just now</text>
+</svg>

@@ -8,7 +8,7 @@ bun run tokens        # writes tokens.json into the app, the website and the ser
 bun run screenshots   # takes the pictures in screenshots/ again
 ```
 
-`bun run tokens` writes between the `/* tokens:start */` and `/* tokens:end */` markers in
+`bun run tokens` writes the drawings (see [Pictures](#pictures)) and writes between the `/* tokens:start */` and `/* tokens:end */` markers in
 `src/web/styles.css`, `website/index.html` and the `STYLE` string of `src/server/html.ts`. Never
 edit between the markers. A test (`scripts/tokens.test.ts`) fails when a target is out of date or
 when a color pair falls below its contrast limit.
@@ -108,7 +108,18 @@ The word is drawn as outlines (Inter Semi Bold), so it looks the same where the 
 
 ## Pictures
 
-`architecture.svg` and `architecture-dark.svg` are the drawing the README and the website show.
+Two drawings use the tokens. Each has a source, `<name>.src.svg`, that names tokens as
+`var(--name)`. `bun run tokens` writes `<name>.svg` and `<name>-dark.svg` from it with the values
+filled in, because a stylesheet does not reach an image in the README.
+
+| Drawing | Shows | Used in |
+|---|---|---|
+| `architecture` | How the parts fit together | The README and the website |
+| `example` | What you said, and what is now in your wiki | The README |
+
+To add a drawing, add its name to `DRAWINGS` in `scripts/tokens.ts`. Break lines of text by
+hand and leave room at the right, since the system font is wider on some machines.
+
 `screenshots/` holds the pictures of the app that the README and the website use. The script
 also writes every view at three widths to `screenshots/views/`, which is not committed: look
 there before and after a change to the layout.

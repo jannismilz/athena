@@ -4,7 +4,7 @@
  * Nothing imports the tokens at run time. The website is one file without a build, and the
  * server pages inline their CSS under a strict Content Security Policy. So this script writes
  * the values between two marker comments in each target and touches nothing else. It also
- * writes the architecture drawing in both themes.
+ * writes the drawings in design/ in both themes.
  *
  * scripts/tokens.test.ts fails when a file differs from what this script would write.
  */
@@ -163,18 +163,19 @@ export const TARGETS: { file: string; block: (tokens: Tokens) => string }[] = [
 ]
 
 /**
- * The architecture drawing. design/architecture.src.svg uses the tokens as `var(--name)`. The
- * README shows it as an image, where no stylesheet reaches, so it gets one file for each theme
- * with the values written in. The website shows the source itself, inline, between markers.
+ * The drawings. Each design/<name>.src.svg uses the tokens as `var(--name)`. The README shows a
+ * drawing as an image, where no stylesheet reaches, so it gets one file for each theme with the
+ * values written in. The website shows the architecture source itself, inline, between markers.
  */
 const DRAWING = 'design/architecture.src.svg'
+const DRAWINGS = ['architecture', 'example']
 export const DRAWING_START = '<!-- architecture:start -->'
 export const DRAWING_END = '<!-- architecture:end -->'
 
 function drawingFor(source: string, values: Values): string {
   return source.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
     const value = values[name]
-    if (value === undefined) throw new Error(`${DRAWING}: no token named "${name}"`)
+    if (value === undefined) throw new Error(`drawing: no token named "${name}"`)
     return value
   })
 }
@@ -199,15 +200,18 @@ export async function expected(): Promise<
     }
     out.push({ file, before, after })
   }
-  for (const [file, theme] of [
-    ['design/architecture.svg', 'light'],
-    ['design/architecture-dark.svg', 'dark'],
-  ] as const) {
-    out.push({
-      file,
-      before: await read(file).catch(() => null),
-      after: drawingFor(drawing, themeValues(tokens, theme)),
-    })
+  for (const name of DRAWINGS) {
+    const source = await read(`design/${name}.src.svg`)
+    for (const [file, theme] of [
+      [`design/${name}.svg`, 'light'],
+      [`design/${name}-dark.svg`, 'dark'],
+    ] as const) {
+      out.push({
+        file,
+        before: await read(file).catch(() => null),
+        after: drawingFor(source, themeValues(tokens, theme)),
+      })
+    }
   }
   return out
 }
