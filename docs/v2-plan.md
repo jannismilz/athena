@@ -126,7 +126,7 @@ tool argument. v1's provenance footer goes away.
 
 Three containers: `wiki`, `tei` and `postgres`. `.env` needs `PUBLIC_URL`, `WIKI_PASSWORD` and
 `POSTGRES_PASSWORD`. Only Postgres holds state, apart from TEI's downloaded model. Networks stay as in
-v1, including the Dokploy setup. The project is named `athena-v2` and writes to `../data-v2`, so v1 can
+v1, including the Dokploy setup. The project is named `athena-v2` and keeps its data in Docker volumes of that name, so v1 can
 run beside it.
 
 **v1's hourly backup does not carry over. Set up your own before you put real content into v2.** One

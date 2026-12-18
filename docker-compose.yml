@@ -5,10 +5,10 @@
 #
 # No container publishes a port. A reverse proxy joins the edge network and
 # forwards your domain to wiki:3000. Only Postgres holds state, apart from the
-# embedding model TEI downloads on first start.
+# embedding model TEI downloads on first start. Both live in Docker volumes.
 #
-# The project is named athena-v2 and keeps its data in ../data-v2, so it can
-# run beside v1. There is no backup container: see "Backups" in the README.
+# The project is named athena-v2, so its containers and volumes do not collide
+# with v1's. There is no backup container: see "Backups" in the README.
 
 name: athena-v2
 
@@ -21,10 +21,9 @@ services:
       POSTGRES_USER: athena
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: athena
-      # Postgres 18 refuses a bind mount that is itself the data directory.
-      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
-      - ${ATHENA_DATA_DIR:-../data-v2}/postgres:/var/lib/postgresql/data
+      # Postgres 18 keeps its data in a folder per major version below this path.
+      - postgres:/var/lib/postgresql
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U athena -d athena']
       interval: 5s
@@ -41,7 +40,7 @@ services:
     restart: unless-stopped
     command: ['--model-id', '${EMBEDDINGS_MODEL:-intfloat/multilingual-e5-small}', '--port', '80']
     volumes:
-      - ${ATHENA_DATA_DIR:-../data-v2}/tei:/data
+      - tei:/data
     networks: [athena]
 
   wiki:
@@ -68,6 +67,12 @@ services:
       retries: 10
       start_period: 30s
     networks: [athena, edge]
+
+volumes:
+  # The database: pages, history, uploads, logins and the search index.
+  postgres:
+  # The embedding model. Docker downloads it again if this volume is gone.
+  tei:
 
 networks:
   # Internal: Postgres and TEI are only reachable from here.

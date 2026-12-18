@@ -27,7 +27,7 @@ This plan covers the words. The look of the README, with logo, screenshots and d
 - The README describes `main` after the merge. It changes in the merge pull request, not before, so
   `v2` never tells readers to clone a branch that is about to go away.
 - v1 gets the tag `v1` on the last v1 commit of `main`, `6720b94` today. The README links to it once.
-- v1 and v2 can still run side by side. The compose project name `athena-v2` and `../data-v2` stay.
+- v1 and v2 can still run side by side. The compose project name `athena-v2` stays. The data lives in Docker volumes of that project.
 - The README stays one file. No `docs/` site.
 - Every command in the README is run once on a fresh machine before the merge. A command nobody ran
   does not go in.
@@ -51,7 +51,7 @@ Check first that `6720b94` is still the head of `origin/main`.
 
   > **v2 starts empty.** Nothing migrates from v1, the Wiki.js version, which stays available as the
   > tag [`v1`](https://github.com/jannismilz/athena/tree/v1). v2 runs as the compose project
-  > `athena-v2` with its data in `../data-v2`, so both can run on one server while you move over.
+  > `athena-v2` with its own Docker volumes, so both can run on one server while you move over.
 
 ### 3. New section "Updating", after "Deploy to a server"
 

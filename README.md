@@ -162,8 +162,8 @@ service and set `PUBLIC_URL=http://localhost:3000` and `TRUST_PROXY=0`:
 
 > [!NOTE]
 > **v2 starts empty.** Nothing migrates from v1, the Wiki.js version on `main`. v2 runs as the
-> compose project `athena-v2` with its data in `../data-v2`, so it can run next to v1 while you
-> try it.
+> compose project `athena-v2` with its own Docker volumes, so it can run next to v1 while you try
+> it.
 
 For a real server, see [Deploy to a server](#deploy-to-a-server).
 
@@ -359,30 +359,21 @@ EMBEDDINGS_MODEL=nomic-embed-text
 A VPS with 2 GB of memory runs all three containers, the embedding model on
 CPU included.
 
-#### 1. Lay it out
-
-Keep the checkout and the data side by side, never nested:
-
-```
-/athena
-├── app/        the git repository, replaceable
-└── data-v2/    Postgres and the model, irreplaceable
-```
-
-`git clean -xdf` deletes ignored files, so data inside the checkout is one
-command away from being wiped. The default `ATHENA_DATA_DIR=../data-v2` gives you
-this layout.
+#### 1. Start it
 
 ```bash
-sudo mkdir -p /athena && sudo chown "$USER" /athena
-cd /athena
-git clone -b v2 https://github.com/jannismilz/athena.git app
-cd app
+git clone -b v2 https://github.com/jannismilz/athena.git
+cd athena
 cp .env.example .env
 chmod 600 .env
 $EDITOR .env
 docker compose up -d --build
 ```
+
+The database and the embedding model live in two Docker volumes, `athena-v2_postgres` and
+`athena-v2_tei`. The checkout holds no data, so you can delete it and clone it again.
+`docker compose down` keeps the volumes. `docker compose down -v` deletes them, and with them
+every page.
 
 #### 2. Reverse proxy
 
@@ -422,14 +413,11 @@ server {
 Set these in `.env`:
 
 ```bash
-ATHENA_DATA_DIR=../files          # Dokploy's persistent directory
 ATHENA_EDGE_NETWORK=dokploy-network
 ATHENA_EDGE_EXTERNAL=true
 ```
 
-Keep `ATHENA_DATA_DIR` relative. Dokploy cleans up absolute bind-mount paths on
-redeploy, which would delete the database. Then add your domain in the platform
-UI, pointing at service `wiki`, port `3000`.
+Then add your domain in the platform UI, pointing at service `wiki`, port `3000`.
 
 </details>
 
@@ -473,7 +461,6 @@ with the dump; if you skip it, the indexer rebuilds it.
 | `PUBLIC_URL` | required | The one address Athena is served at, no path |
 | `WIKI_PASSWORD` | required | Your login, 16 characters or more. Changing it logs out every browser |
 | `POSTGRES_PASSWORD` | required | Used only inside the compose network. Use hex |
-| `ATHENA_DATA_DIR` | `../data-v2` | Where Postgres and the model live |
 | `TRUST_PROXY` | `1` | Reverse proxies in front. `0` without one |
 | `EMBEDDINGS_PROVIDER` | `tei` | `tei` or `openai` |
 | `EMBEDDINGS_URL` | `http://tei:80` | |
