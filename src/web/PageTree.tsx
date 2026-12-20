@@ -1,6 +1,6 @@
 /**
  * The page tree of a space: expand and collapse, add a subpage, and drag and drop to reorder
- * or to move a page under another one.
+ * or to move a page under another one. In a space you can only read, only the first.
  */
 
 import { type DragEvent, useEffect, useMemo, useState } from 'react'
@@ -43,7 +43,7 @@ export async function createPage(
 }
 
 export function PageTree() {
-  const { pages, space, reloadPages } = useWorkspace()
+  const { pages, space, canWrite, reloadPages } = useWorkspace()
   const location = useLocation()
   const [expanded, setExpanded] = useState(loadExpanded)
   const [dragging, setDragging] = useState<number | null>(null)
@@ -161,7 +161,7 @@ export function PageTree() {
             <div
               className={`tree-row ${page.id === current?.id ? 'current' : ''} ${zone ? `drop-${zone}` : ''} ${dragging === page.id ? 'dragging' : ''}`}
               style={{ paddingLeft: `${depth * 14 + 4}px` }}
-              draggable
+              draggable={canWrite}
               onDragStart={event => {
                 event.dataTransfer.setData(DRAG_TYPE, String(page.id))
                 event.dataTransfer.effectAllowed = 'move'
@@ -203,18 +203,20 @@ export function PageTree() {
               >
                 {page.title}
               </Link>
-              <button
-                type="button"
-                className="tree-add"
-                aria-label={`Add a subpage to ${page.title}`}
-                title="Add a subpage"
-                onClick={() => {
-                  setExpanded(old => new Set(old).add(page.id))
-                  void createPage({ spaceId: space.id, parentId: page.id }, reloadPages)
-                }}
-              >
-                +
-              </button>
+              {canWrite && (
+                <button
+                  type="button"
+                  className="tree-add"
+                  aria-label={`Add a subpage to ${page.title}`}
+                  title="Add a subpage"
+                  onClick={() => {
+                    setExpanded(old => new Set(old).add(page.id))
+                    void createPage({ spaceId: space.id, parentId: page.id }, reloadPages)
+                  }}
+                >
+                  +
+                </button>
+              )}
             </div>
             {kids && open && renderLevel(page.id, depth + 1)}
           </li>
@@ -227,15 +229,17 @@ export function PageTree() {
     <div className="tree">
       {pages.length ? renderLevel(null, 0) : <p className="tree-empty">No pages yet.</p>}
       {/* Dropping here moves a page to the top level, at the end. */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target for the mouse */}
-      <div
-        className={`tree-root-drop ${drop?.id === null ? 'active' : ''}`}
-        onDragOver={event => onDragOver(event, null)}
-        onDragLeave={() => drop?.id === null && setDrop(null)}
-        onDrop={onDrop}
-      >
-        {dragging !== null ? 'Move to top level' : ''}
-      </div>
+      {canWrite && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: a drop target for the mouse
+        <div
+          className={`tree-root-drop ${drop?.id === null ? 'active' : ''}`}
+          onDragOver={event => onDragOver(event, null)}
+          onDragLeave={() => drop?.id === null && setDrop(null)}
+          onDrop={onDrop}
+        >
+          {dragging !== null ? 'Move to top level' : ''}
+        </div>
+      )}
     </div>
   )
 }

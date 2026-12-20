@@ -1,6 +1,7 @@
 /**
  * The page editor: the shared Markdown schema plus UI only (placeholder, slash menu,
  * selection toolbar, table toolbar, drag handle, Markdown paste, file paste and drop).
+ * Read-only, it is the schema alone, like the print view.
  */
 
 import { type Editor, Extension } from '@tiptap/core'
@@ -62,15 +63,20 @@ function pickImage(editor: Editor) {
   input.click()
 }
 
-/** Creates the editor for one page. The Markdown is read once, on creation. */
-export function usePageEditor(markdown: string, onChange: () => void) {
+/**
+ * Creates the editor for one page. The Markdown and `editable` are read once, on creation.
+ * Not editable, it has none of the editing UI and takes no pasted or dropped files.
+ */
+export function usePageEditor(markdown: string, onChange: () => void, editable = true) {
   const [slash, setSlash] = useState<(SlashMenuState & { index: number }) | null>(null)
   const slashRef = useRef(slash)
   slashRef.current = slash
   const changeRef = useRef(onChange)
   changeRef.current = onChange
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once, see above
   const extensions = useMemo(() => {
+    if (!editable) return renderExtensions
     const items = slashItems(pickImage)
     return [
       ...renderExtensions,
@@ -108,8 +114,9 @@ export function usePageEditor(markdown: string, onChange: () => void) {
   const editor = useEditor({
     extensions,
     content: parse(markdown),
+    editable,
     editorProps: {
-      attributes: { class: 'prose', 'aria-label': 'Page text', spellcheck: 'true' },
+      attributes: { class: 'prose', 'aria-label': 'Page text', spellcheck: String(editable) },
       // Pasted plain text is read as Markdown, and ProseMirror fits it in at the cursor as it
       // does pasted HTML. It does not ask in code blocks or when HTML is pasted. For Ctrl+Shift+V
       // (`plain`) and blank text we return nothing, which keeps ProseMirror's own plain-text
@@ -120,13 +127,13 @@ export function usePageEditor(markdown: string, onChange: () => void) {
       },
       handlePaste: (view, event) => {
         const files = [...(event.clipboardData?.files ?? [])]
-        if (!files.length) return false
+        if (!editable || !files.length) return false
         void insertFiles(editorRef.current!, files, view.state.selection.from)
         return true
       },
       handleDrop: (view, event, _slice, moved) => {
         const files = [...(event.dataTransfer?.files ?? [])]
-        if (moved || !files.length) return false
+        if (!editable || moved || !files.length) return false
         event.preventDefault()
         const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
         void insertFiles(editorRef.current!, files, at)
@@ -141,10 +148,22 @@ export function usePageEditor(markdown: string, onChange: () => void) {
   const editorRef = useRef(editor)
   editorRef.current = editor
 
-  return { editor, slash, setSlash }
+  return { editor, editable, slash, setSlash }
 }
 
-export function PageEditor({ editor, slash, setSlash }: ReturnType<typeof usePageEditor>) {
+export function PageEditor({
+  editor,
+  editable,
+  slash,
+  setSlash,
+}: ReturnType<typeof usePageEditor>) {
+  if (!editable) {
+    return (
+      <div className="editor read-only">
+        <EditorContent editor={editor} />
+      </div>
+    )
+  }
   return (
     <div className="editor">
       <DragHandle editor={editor}>

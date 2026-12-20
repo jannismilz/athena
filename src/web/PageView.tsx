@@ -1,4 +1,8 @@
-/** One page, editable in place: title, text, outline, save status and the page menu. */
+/**
+ * One page, editable in place: title, text, outline, save status and the page menu. In a space
+ * you can only read, the same page without anything that would change it: the editor is
+ * read-only, the title is text, nothing is ever saved and the menu offers only what reads.
+ */
 
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { parse, serialize } from '../shared/markdown.ts'
@@ -13,7 +17,7 @@ import { clearDraft, type Draft, PageSaver, readDraft, type SaveStatus } from '.
 import { confirm, copyText, fullTime, Menu, MenuItem, notify, timeAgo } from './ui.tsx'
 import { freshPage, LAST_PATH_KEY, useWorkspace } from './workspace.ts'
 
-export function PageView({ page: initial }: { page: Page }) {
+export function PageView({ page: initial, canWrite }: { page: Page; canWrite: boolean }) {
   const workspace = useWorkspace()
   const workspaceRef = useRef(workspace)
   workspaceRef.current = workspace
@@ -22,6 +26,8 @@ export function PageView({ page: initial }: { page: Page }) {
   const [path, setPath] = useState(initial.path)
   const [moving, setMoving] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(() => {
+    // Text typed before you lost write access cannot be saved here any more.
+    if (!canWrite) return null
     const found = readDraft(initial.id)
     if (found && found.markdown === initial.markdown && found.title === initial.title) {
       clearDraft(initial.id)
@@ -34,7 +40,13 @@ export function PageView({ page: initial }: { page: Page }) {
   const titleRef = useRef<HTMLTextAreaElement>(null)
   const saverRef = useRef<PageSaver | null>(null)
 
-  const editorState = usePageEditor(initial.markdown, () => saverRef.current?.touch())
+  const editorState = usePageEditor(
+    initial.markdown,
+    () => {
+      if (canWrite) saverRef.current?.touch()
+    },
+    canWrite,
+  )
   const { editor } = editorState
 
   const moveTo = (newPath: string) => {
@@ -52,7 +64,8 @@ export function PageView({ page: initial }: { page: Page }) {
     moveTo(page.path)
   }
 
-  // The saver lives as long as this view, which is keyed by page id.
+  // The saver lives as long as this view, which is keyed by page id. For a reader it is never
+  // touched, so it never saves; it only loads the page again when the tab comes back.
   const [saver] = useState(
     () =>
       new PageSaver(initial, {
@@ -98,6 +111,7 @@ export function PageView({ page: initial }: { page: Page }) {
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
+        if (!canWrite) return
         saver.flushDraft()
         if (saver.dirty) void saver.save()
       } else void saver.refresh()
@@ -174,7 +188,7 @@ export function PageView({ page: initial }: { page: Page }) {
   const copyMarkdown = () => copyText(serialize(editor.getJSON()), 'Copied as Markdown')
 
   const openView = async (view: 'history' | 'print') => {
-    await saver.save()
+    if (canWrite) await saver.save()
     navigate(pageHref(path, view))
   }
 
@@ -221,6 +235,7 @@ export function PageView({ page: initial }: { page: Page }) {
       group: 'This page',
       title: 'Move…',
       keywords: 'parent space',
+      writes: true,
       run: () => setMoving(true),
     },
     {
@@ -229,19 +244,30 @@ export function PageView({ page: initial }: { page: Page }) {
       title: 'Move to trash',
       keywords: 'delete remove',
       danger: true,
+      writes: true,
       run: deletePage,
     },
   ]
   usePageCommands(commands)
+  const menu = commands.filter(c => canWrite || !c.writes)
 
   const conflict = saver.conflict
   return (
     <div className="page-shell">
       <header className="page-bar">
         <Breadcrumbs pages={workspace.pages} pageId={initial.id} path={path} title={title} />
-        <StatusBadge status={saver.status} error={saver.error} page={saver.page} />
+        {canWrite ? (
+          <StatusBadge status={saver.status} error={saver.error} page={saver.page} />
+        ) : (
+          <span
+            className="status status-read-only"
+            title={`You can read this space, but not change it. Last saved ${fullTime(saver.page.updatedAt)} by ${saver.page.updatedBy}`}
+          >
+            Read only
+          </span>
+        )}
         <Menu label="Page actions" button={<Dots />} align="right">
-          {commands.map(command => (
+          {menu.map(command => (
             <MenuItem key={command.id} danger={command.danger} onSelect={command.run}>
               {command.title}
             </MenuItem>
@@ -310,26 +336,30 @@ export function PageView({ page: initial }: { page: Page }) {
               </span>
             </div>
           )}
-          <textarea
-            ref={titleRef}
-            className="page-title"
-            aria-label="Title"
-            placeholder="Untitled"
-            rows={1}
-            value={title}
-            onChange={event => changeTitle(event.target.value)}
-            onBlur={leaveTitle}
-            onKeyDown={event => {
-              const atEnd = event.currentTarget.selectionStart === title.length
-              if (event.key === 'Enter' || (event.key === 'ArrowDown' && atEnd)) {
-                event.preventDefault()
-                // Focus at once: Tiptap's focus command waits a frame, and the next keys
-                // would still land in the title.
-                editor.view.focus()
-                editor.commands.focus('start')
-              }
-            }}
-          />
+          {canWrite ? (
+            <textarea
+              ref={titleRef}
+              className="page-title"
+              aria-label="Title"
+              placeholder="Untitled"
+              rows={1}
+              value={title}
+              onChange={event => changeTitle(event.target.value)}
+              onBlur={leaveTitle}
+              onKeyDown={event => {
+                const atEnd = event.currentTarget.selectionStart === title.length
+                if (event.key === 'Enter' || (event.key === 'ArrowDown' && atEnd)) {
+                  event.preventDefault()
+                  // Focus at once: Tiptap's focus command waits a frame, and the next keys
+                  // would still land in the title.
+                  editor.view.focus()
+                  editor.commands.focus('start')
+                }
+              }}
+            />
+          ) : (
+            <h1 className="page-title">{title}</h1>
+          )}
           <PageEditor {...editorState} />
         </article>
         <aside className="page-aside">

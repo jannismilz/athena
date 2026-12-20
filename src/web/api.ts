@@ -3,30 +3,36 @@
  * a 401 sends the browser to the login and comes back to the same address afterwards.
  */
 
+import type { SpaceView } from '../server/api.ts'
 import type { ConnectedClient } from '../server/oauth.ts'
 import type {
   Page,
   PageSummary,
   Resolved,
-  Space,
   TrashItem,
   Version,
   VersionSummary,
 } from '../server/pages.ts'
 import type { SearchHit } from '../server/search.ts'
+import type { Member, MemberLevel, SpaceMembers } from '../server/spaces.ts'
 import type { Stats } from '../server/stats.ts'
 import type { NamedToken } from '../server/tokens.ts'
 import type { User } from '../server/users.ts'
 import type { Access } from '../shared/access.ts'
 
+/** A space with what you can do there: your level, and whether you own it. */
+export type Space = SpaceView
+
 export type {
   ConnectedClient,
+  Member,
+  MemberLevel,
   NamedToken,
   Page,
   PageSummary,
   Resolved,
   SearchHit,
-  Space,
+  SpaceMembers,
   Stats,
   TrashItem,
   User,
@@ -109,6 +115,18 @@ export const api = {
     request<Space>('PATCH', `/spaces/${id}`, change),
   deleteSpace: (id: number) => request<unknown>('DELETE', `/spaces/${id}`),
   pages: (spaceId: number) => get<PageSummary[]>(`/spaces/${spaceId}/pages`),
+
+  members: (spaceId: number) => get<SpaceMembers>(`/spaces/${spaceId}/members`),
+  /** Adds a member, or changes their level. Only the owner. */
+  setMember: (spaceId: number, userId: number, level: MemberLevel) =>
+    request<SpaceMembers>('PUT', `/spaces/${spaceId}/members/${userId}`, { level }),
+  /** The owner removes a member; with your own id, you leave. */
+  removeMember: (spaceId: number, userId: number) =>
+    request<unknown>('DELETE', `/spaces/${spaceId}/members/${userId}`),
+  /** Hands the space over. You stay in it with write access. */
+  transferSpace: (spaceId: number, userId: number) =>
+    request<SpaceMembers>('POST', `/spaces/${spaceId}/owner`, { userId }),
+  userNames: () => get<Array<{ id: number; username: string }>>('/users/names'),
 
   resolve: (path: string, signal?: AbortSignal) =>
     get<Resolved>(`/resolve?path=${encodeURIComponent(path)}`, signal),

@@ -12,6 +12,8 @@ export type Command = {
   /** More words that find it: "pdf" for Export PDF. */
   keywords?: string
   danger?: boolean
+  /** Changes the wiki, so it is left out where you can only read. */
+  writes?: boolean
   /** Shown in the palette only when the query matches it, not in the full list. */
   onlyWhenMatched?: boolean
   /** The same command with a typed name, such as Create page “DNS setup” in Work. */
@@ -37,6 +39,7 @@ export function usePageCommands(commands: Command[]): void {
   }, [])
 }
 
-export function pageCommands(): Command[] {
-  return registered?.current ?? []
+/** The open page's commands; without `canWrite`, only those that change nothing. */
+export function pageCommands(canWrite: boolean): Command[] {
+  return (registered?.current ?? []).filter(c => canWrite || !c.writes)
 }

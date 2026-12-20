@@ -11,6 +11,7 @@ import {
   type User,
 } from './api.ts'
 import { History } from './History.tsx'
+import { MembersDialog } from './MembersDialog.tsx'
 import { createPage } from './PageTree.tsx'
 import { PageView } from './PageView.tsx'
 import { Palette } from './Palette.tsx'
@@ -22,7 +23,13 @@ import { Stats } from './Stats.tsx'
 import { createSpace } from './spaceActions.ts'
 import { Trash } from './Trash.tsx'
 import { UiHost } from './ui.tsx'
-import { LAST_PATH_KEY, useWorkspace, type Workspace, WorkspaceContext } from './workspace.ts'
+import {
+  canWriteIn,
+  LAST_PATH_KEY,
+  useWorkspace,
+  type Workspace,
+  WorkspaceContext,
+} from './workspace.ts'
 
 const SPACE_KEY = 'athena.space'
 
@@ -34,6 +41,7 @@ export function App() {
   const [pages, setPages] = useState<{ spaceId: number; list: PageSummary[] } | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [membersOf, setMembersOf] = useState<Space | null>(null)
   const lastSpace = useRef<Space | null>(null)
 
   const reloadSpaces = useCallback(async () => {
@@ -115,6 +123,7 @@ export function App() {
   }, [])
 
   const openPalette = useCallback(() => setPaletteOpen(true), [])
+  const openMembers = useCallback((target: Space) => setMembersOf(target), [])
 
   const workspace = useMemo<Workspace | null>(
     () =>
@@ -122,13 +131,15 @@ export function App() {
         user,
         spaces: spaces ?? [],
         space,
+        canWrite: space?.level === 'write',
         pages: pages && pages.spaceId === space?.id ? pages.list : [],
         reloadSpaces,
         reloadPages,
         patchPage,
         openPalette,
+        openMembers,
       },
-    [user, spaces, space, pages, reloadSpaces, reloadPages, patchPage, openPalette],
+    [user, spaces, space, pages, reloadSpaces, reloadPages, patchPage, openPalette, openMembers],
   )
 
   useEffect(() => {
@@ -227,13 +238,14 @@ export function App() {
           <main id="main">{content}</main>
         </div>
         {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
+        {membersOf && <MembersDialog space={membersOf} onClose={() => setMembersOf(null)} />}
       </div>
       <UiHost />
     </WorkspaceContext.Provider>
   )
 }
 
-/** `/`: the page you used last, or the first space. */
+/** `/`: the page you used last, or the first space, or a start page without any. */
 function Home() {
   const { spaces, reloadSpaces } = useWorkspace()
   const [checked, setChecked] = useState(false)
@@ -255,12 +267,16 @@ function Home() {
     )
   }, [spaces])
   if (!checked || spaces.length) return null
+  // A new user owns nothing and is in nothing: spaces are shared by their owners.
   return (
     <div className="empty-state">
       <h1>Welcome to Athena</h1>
-      <p>Pages live in spaces, such as Work or Home. Create your first space to start writing.</p>
+      <p>
+        You are not in a space yet. Create one, or ask the owner of a space to add you. Pages live
+        in spaces, such as Work or Home.
+      </p>
       <button type="button" className="button primary" onClick={() => createSpace(reloadSpaces)}>
-        Create your first space
+        New space
       </button>
     </div>
   )
@@ -273,6 +289,7 @@ type Loaded = { key: string; view: string; resolved: Resolved }
  * While another address loads, the open page stays on screen, so a rename does not flicker.
  */
 function PageRoute({ path, view }: { path: string; view: 'page' | 'history' | 'print' }) {
+  const { spaces } = useWorkspace()
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState<{ key: string; error: unknown } | null>(null)
   const key = `${view}:${path}`
@@ -306,11 +323,15 @@ function PageRoute({ path, view }: { path: string; view: 'page' | 'history' | 'p
   if (resolved.kind === 'space') return <SpaceHome key={resolved.space.id} space={resolved.space} />
   if (view === 'history') return <History key={resolved.page.id} page={resolved.page} />
   if (view === 'print') return <Print key={resolved.page.id} page={resolved.page} />
-  return <PageView key={resolved.page.id} page={resolved.page} />
+  // Opened again when your level changes: the editor is made editable or read-only once.
+  const canWrite = canWriteIn(spaces, resolved.page.spaceId)
+  return (
+    <PageView key={`${resolved.page.id}:${canWrite}`} page={resolved.page} canWrite={canWrite} />
+  )
 }
 
 /** `/p/<space>`: the top pages of a space. */
-function SpaceHome({ space }: { space: Space }) {
+function SpaceHome({ space }: { space: Extract<Resolved, { kind: 'space' }>['space'] }) {
   const workspace = useWorkspace()
   const top =
     workspace.space?.id === space.id ? workspace.pages.filter(p => p.parentId === null) : []
@@ -318,13 +339,15 @@ function SpaceHome({ space }: { space: Space }) {
     <div className="plain-page">
       <header className="plain-head">
         <h1>{space.name}</h1>
-        <button
-          type="button"
-          className="button primary"
-          onClick={() => createPage({ spaceId: space.id, parentId: null }, workspace.reloadPages)}
-        >
-          New page
-        </button>
+        {canWriteIn(workspace.spaces, space.id) && (
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => createPage({ spaceId: space.id, parentId: null }, workspace.reloadPages)}
+          >
+            New page
+          </button>
+        )}
       </header>
       {top.length ? (
         <ul className="list">

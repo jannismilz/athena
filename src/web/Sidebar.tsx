@@ -2,14 +2,15 @@
 
 import { createPage, PageTree } from './PageTree.tsx'
 import { Link, navigate, pageHref, useLocation } from './router.tsx'
-import { createSpace, deleteSpace, renameSpace } from './spaceActions.ts'
+import { createSpace, deleteSpace, leaveSpace, renameSpace } from './spaceActions.ts'
 import { Menu, MenuItem } from './ui.tsx'
 import { useWorkspace } from './workspace.ts'
 
 export const isMac = navigator.platform.startsWith('Mac')
 
 export function Sidebar({ onClose }: { onClose: () => void }) {
-  const { spaces, space, reloadSpaces, reloadPages, openPalette } = useWorkspace()
+  const { user, spaces, space, canWrite, reloadSpaces, reloadPages, openPalette, openMembers } =
+    useWorkspace()
   const location = useLocation()
 
   const here = location.path
@@ -38,7 +39,8 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
           ))}
           <hr />
           <MenuItem onSelect={() => createSpace(reloadSpaces)}>New space…</MenuItem>
-          {space && (
+          {space && <MenuItem onSelect={() => openMembers(space)}>Members…</MenuItem>}
+          {space?.owner && (
             <>
               <MenuItem onSelect={() => renameSpace(space, reloadSpaces)}>
                 Rename “{space.name}”…
@@ -47,6 +49,14 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
                 Delete “{space.name}”…
               </MenuItem>
             </>
+          )}
+          {space && !space.owner && (
+            <MenuItem
+              danger
+              onSelect={() => leaveSpace(space, { userId: user.id, spaces, reload: reloadSpaces })}
+            >
+              Leave “{space.name}”…
+            </MenuItem>
           )}
         </Menu>
         <button
@@ -72,15 +82,17 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
         <>
           <div className="tree-head">
             <span>Pages</span>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="New page"
-              title="New page"
-              onClick={() => createPage({ spaceId: space.id, parentId: null }, reloadPages)}
-            >
-              +
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="New page"
+                title="New page"
+                onClick={() => createPage({ spaceId: space.id, parentId: null }, reloadPages)}
+              >
+                +
+              </button>
+            )}
           </div>
           <PageTree />
         </>

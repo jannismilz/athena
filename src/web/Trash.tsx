@@ -1,12 +1,15 @@
-/** `/trash`: pages you deleted, with their subpages. Restore them or delete them for good. */
+/**
+ * `/trash`: deleted pages of the spaces you are in, with their subpages. Restore them or delete
+ * them for good, where you can write.
+ */
 
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorText, type TrashItem } from './api.ts'
 import { confirm, fullTime, notify, timeAgo } from './ui.tsx'
-import { useWorkspace } from './workspace.ts'
+import { canWriteIn, useWorkspace } from './workspace.ts'
 
 export function Trash() {
-  const { reloadPages } = useWorkspace()
+  const { spaces, reloadPages } = useWorkspace()
   const [items, setItems] = useState<TrashItem[] | null>(null)
   const [error, setError] = useState('')
 
@@ -43,17 +46,22 @@ export function Trash() {
   const empty = async () => {
     const ok = await confirm(
       'Empty the trash?',
-      'Every page in the trash and its history will be gone. This cannot be undone.',
+      items?.every(item => canWriteIn(spaces, item.spaceId))
+        ? 'Every page in the trash and its history will be gone. This cannot be undone.'
+        : 'Every page in the trash of the spaces you can write in, and its history, will be gone. Pages of spaces you can only read stay. This cannot be undone.',
       { action: 'Empty trash', danger: true },
     )
     if (ok) await act(() => api.emptyTrash(), 'Trash emptied')
   }
 
+  // Empty trash empties only what you can write; with nothing of that, it has nothing to do.
+  const canEmpty = !!items?.some(item => canWriteIn(spaces, item.spaceId))
+
   return (
     <div className="plain-page">
       <header className="plain-head">
         <h1>Trash</h1>
-        {!!items?.length && (
+        {canEmpty && (
           <button type="button" className="button danger" onClick={empty}>
             Empty trash
           </button>
@@ -76,14 +84,16 @@ export function Trash() {
                   · <span title={fullTime(item.deletedAt)}>deleted {timeAgo(item.deletedAt)}</span>
                 </span>
               </div>
-              <div className="list-actions">
-                <button type="button" className="button" onClick={() => restore(item)}>
-                  Restore
-                </button>
-                <button type="button" className="button danger-quiet" onClick={() => purge(item)}>
-                  Delete for good
-                </button>
-              </div>
+              {canWriteIn(spaces, item.spaceId) && (
+                <div className="list-actions">
+                  <button type="button" className="button" onClick={() => restore(item)}>
+                    Restore
+                  </button>
+                  <button type="button" className="button danger-quiet" onClick={() => purge(item)}>
+                    Delete for good
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

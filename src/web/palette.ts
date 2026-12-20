@@ -154,16 +154,23 @@ export type AppActions = {
   newSpace: (name?: string) => unknown
   openSpace: (space: Space) => unknown
   open: (path: '/trash' | '/stats' | '/settings') => unknown
+  members: (space: Space) => unknown
   renameSpace: (space: Space) => unknown
   deleteSpace: (space: Space) => unknown
+  leaveSpace: (space: Space) => unknown
   setTheme: (theme: Theme) => unknown
   logOut: () => unknown
 }
 
-/** Every command, in the palette's order, with the open page's own ones in their place. */
+/**
+ * Every command, in the palette's order, with the open page's own ones in their place. Commands
+ * that would change a space you can only read are left out, and those for its owner unless you
+ * own it.
+ */
 export function allCommands({
   spaces,
   space,
+  canWrite,
   page,
   pageCommands,
   actions,
@@ -171,13 +178,15 @@ export function allCommands({
   spaces: Space[]
   /** The current space: the one the sidebar shows. */
   space: Space | null
+  /** You can write in `space`. */
+  canWrite: boolean
   /** The open page, if one is. */
   page: PageSummary | null
   pageCommands: Command[]
   actions: AppActions
 }): Command[] {
   const create: Command[] = []
-  if (space) {
+  if (space && canWrite) {
     const top = { spaceId: space.id, parentId: null }
     create.push({
       id: 'new-page',
@@ -193,7 +202,7 @@ export function allCommands({
       run: () => actions.newPage(top),
     })
   }
-  if (page) {
+  if (page && canWrite) {
     create.push({
       id: 'new-subpage',
       group: 'Create',
@@ -203,7 +212,7 @@ export function allCommands({
     })
   }
   for (const other of spaces) {
-    if (other.id === space?.id) continue
+    if (other.id === space?.id || other.level !== 'write') continue
     create.push({
       id: `new-page-${other.id}`,
       group: 'Create',
@@ -258,25 +267,44 @@ export function allCommands({
     },
   ]
 
-  const spaceCommands: Command[] = space
-    ? [
-        {
-          id: 'rename-space',
-          group: 'Space',
-          title: `Rename “${space.name}”…`,
-          keywords: 'space name',
-          run: () => actions.renameSpace(space),
-        },
-        {
-          id: 'delete-space',
-          group: 'Space',
-          title: `Delete “${space.name}”…`,
-          keywords: 'space remove',
-          danger: true,
-          run: () => actions.deleteSpace(space),
-        },
-      ]
-    : []
+  const spaceCommands: Command[] = []
+  if (space) {
+    spaceCommands.push({
+      id: 'space-members',
+      group: 'Space',
+      title: `Members of “${space.name}”…`,
+      keywords: 'space share people users invite access owner',
+      run: () => actions.members(space),
+    })
+  }
+  if (space?.owner) {
+    spaceCommands.push(
+      {
+        id: 'rename-space',
+        group: 'Space',
+        title: `Rename “${space.name}”…`,
+        keywords: 'space name',
+        run: () => actions.renameSpace(space),
+      },
+      {
+        id: 'delete-space',
+        group: 'Space',
+        title: `Delete “${space.name}”…`,
+        keywords: 'space remove',
+        danger: true,
+        run: () => actions.deleteSpace(space),
+      },
+    )
+  } else if (space) {
+    spaceCommands.push({
+      id: 'leave-space',
+      group: 'Space',
+      title: `Leave “${space.name}”…`,
+      keywords: 'space exit quit remove me',
+      danger: true,
+      run: () => actions.leaveSpace(space),
+    })
+  }
 
   const app: Command[] = [
     ...(['system', 'light', 'dark'] as const).map(theme => ({
@@ -295,5 +323,11 @@ export function allCommands({
     },
   ]
 
-  return [...create, ...goTo, ...pageCommands, ...spaceCommands, ...app]
+  return [
+    ...create,
+    ...goTo,
+    ...pageCommands.filter(c => canWrite || !c.writes),
+    ...spaceCommands,
+    ...app,
+  ]
 }

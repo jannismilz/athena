@@ -3,8 +3,26 @@ import type { PageSummary, SearchHit, Space } from './api.ts'
 import type { Command } from './commands.ts'
 import { type AppActions, allCommands, type Entry, matches, paletteResults } from './palette.ts'
 
-const work: Space = { id: 1, name: 'Work', slug: 'work', position: 0, ownerId: 1 }
-const home: Space = { id: 2, name: 'Home', slug: 'home', position: 1, ownerId: 1 }
+const work: Space = {
+  id: 1,
+  name: 'Work',
+  slug: 'work',
+  position: 0,
+  ownerId: 1,
+  level: 'write',
+  owner: true,
+}
+const home: Space = { ...work, id: 2, name: 'Home', slug: 'home', position: 1 }
+/** Someone else's space you can only read. */
+const shared: Space = {
+  id: 3,
+  name: 'Shared',
+  slug: 'shared',
+  position: 2,
+  ownerId: 2,
+  level: 'read',
+  owner: false,
+}
 
 let nextId = 1
 function page(title: string, updatedAt = '2026-01-01T00:00:00Z', spaceId = 1): PageSummary {
@@ -41,8 +59,10 @@ const actions: AppActions = {
   newSpace: noop,
   openSpace: noop,
   open: noop,
+  members: noop,
   renameSpace: noop,
   deleteSpace: noop,
+  leaveSpace: noop,
   setTheme: noop,
   logOut: noop,
 }
@@ -57,7 +77,14 @@ const exportPdf: Command = {
 }
 
 function commands(space: Space | null = work, spaces: Space[] = [work, home]): Command[] {
-  return allCommands({ spaces, space, page: null, pageCommands: [history, exportPdf], actions })
+  return allCommands({
+    spaces,
+    space,
+    canWrite: space?.level === 'write',
+    page: null,
+    pageCommands: [history, exportPdf],
+    actions,
+  })
 }
 
 const titles = (entries: Entry[]) =>
@@ -221,8 +248,60 @@ describe('paletteResults', () => {
 describe('allCommands', () => {
   test('an open page adds New subpage', () => {
     const dns = page('DNS')
-    const cmds = allCommands({ spaces: [work], space: work, page: dns, pageCommands: [], actions })
+    const cmds = allCommands({
+      spaces: [work],
+      space: work,
+      canWrite: true,
+      page: dns,
+      pageCommands: [],
+      actions,
+    })
     expect(cmds.map(c => c.title)).toContain('New subpage of DNS')
+  })
+
+  test('a space you can only read offers nothing that writes, and Leave instead of Rename', () => {
+    const dns = page('DNS', undefined, shared.id)
+    const move: Command = {
+      id: 'move',
+      group: 'This page',
+      title: 'Move…',
+      writes: true,
+      run: noop,
+    }
+    const titles = allCommands({
+      spaces: [work, shared],
+      space: shared,
+      canWrite: false,
+      page: dns,
+      pageCommands: [history, move],
+      actions,
+    }).map(c => c.title)
+    expect(titles).not.toContain('New page in Shared')
+    expect(titles).not.toContain('New subpage of DNS')
+    expect(titles).not.toContain('Move…')
+    expect(titles).not.toContain('Rename “Shared”…')
+    expect(titles).not.toContain('Delete “Shared”…')
+    expect(titles).toContain('History')
+    expect(titles).toContain('Members of “Shared”…')
+    expect(titles).toContain('Leave “Shared”…')
+    // Writable spaces elsewhere still take new pages, and anyone can create a space.
+    expect(titles).toContain('New page in Work')
+    expect(titles).toContain('New space')
+  })
+
+  test('another space you can only read is not offered for a new page', () => {
+    const titles = commands(work, [work, shared]).map(c => c.title)
+    expect(titles).not.toContain('New page in Shared')
+    expect(titles).toContain('Rename “Work”…')
+    expect(titles).not.toContain('Leave “Work”…')
+  })
+
+  test('a member who can write gets new pages but not the owner’s commands', () => {
+    const team: Space = { ...shared, level: 'write' }
+    const titles = commands(team, [team]).map(c => c.title)
+    expect(titles).toContain('New page in Shared')
+    expect(titles).not.toContain('Rename “Shared”…')
+    expect(titles).toContain('Leave “Shared”…')
   })
 
   test('the named commands run with the name', () => {
@@ -230,6 +309,7 @@ describe('allCommands', () => {
     const cmds = allCommands({
       spaces: [work],
       space: work,
+      canWrite: true,
       page: null,
       pageCommands: [],
       actions: {

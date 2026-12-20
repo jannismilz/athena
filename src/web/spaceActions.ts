@@ -1,4 +1,4 @@
-/** Creating, renaming and deleting a space, for the sidebar and the command palette. */
+/** Creating, renaming, deleting and leaving a space, for the sidebar and the command palette. */
 
 import { api, errorText, type Space } from './api.ts'
 import { navigate, pageHref, pathFromHref } from './router.tsx'
@@ -47,6 +47,31 @@ export async function deleteSpace(target: Space, reload: () => Promise<void>): P
     await reload()
     notify('Space deleted')
     navigate('/')
+  } catch (error) {
+    notify(errorText(error), { error: true })
+  }
+}
+
+/**
+ * Leaves a space you are a member of, after asking, and opens another one. Only its owner can
+ * add you again.
+ */
+export async function leaveSpace(
+  target: Space,
+  { userId, spaces, reload }: { userId: number; spaces: Space[]; reload: () => Promise<void> },
+): Promise<void> {
+  const ok = await confirm(
+    `Leave “${target.name}”?`,
+    'You can no longer read or change its pages. Only its owner can add you again.',
+    { action: 'Leave space', danger: true },
+  )
+  if (!ok) return
+  try {
+    await api.removeMember(target.id, userId)
+    await reload()
+    notify(`You left “${target.name}”`)
+    const next = spaces.find(s => s.id !== target.id)
+    navigate(next ? pageHref(next.slug) : '/')
   } catch (error) {
     notify(errorText(error), { error: true })
   }

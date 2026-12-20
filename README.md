@@ -116,6 +116,22 @@ Afterwards the history shows who wrote what, with a diff, and you can restore an
   <img src="design/screenshots/history-light.png" alt="The history of the Infrastructure page: a version by Claude, marked AI, with the added sentence in a diff, and the version you created.">
 </picture>
 
+**Sharing a space.** Every space belongs to the user who created it. To share one, open the
+space menu at the top of the sidebar and pick *Members…* (or type `>members` in the command
+palette). Add someone from the list of users as *Read* or *Read and write*, change their level
+or remove them. Each change counts at once.
+
+- **Read** shows the pages, their history and the trash, with nothing that would change them:
+  the text cannot be edited, and there is no new page, move, restore or delete. The page bar
+  says *Read only*.
+- **Read and write** is everything except managing the space itself.
+- **Leaving.** A member leaves with *Leave “…”* in the same menu. Only the owner can add them
+  again.
+- **Handing over.** The owner picks *Make owner* on a member's row. The new owner then manages
+  the space, and the old one stays in it with write access.
+
+A user who is in no space yet gets a start page that offers to create one.
+
 ## How it fits together
 
 <picture>
@@ -230,12 +246,15 @@ The details, for when you run Athena for real.
   | Owner | Also rename the space, delete it, manage its members and hand it over |
 
   A space has exactly one owner. Handing it over makes you a member with write
-  access. A member can leave a space; the owner hands it over first.
+  access. A member can leave a space; the owner hands it over first. All of
+  this is in *Members…* in the space menu; see
+  [Sharing a space](#day-to-day).
 - **Command palette.** ⌘K (Ctrl+K) finds pages by title and by text, and runs
   commands: create a page or a space, go to a space, the trash, statistics or
   settings, act on the open page (history, PDF and Markdown export, copy as
-  Markdown, move, trash), rename or delete the space, switch the theme, log
-  out. Start with `>` for commands only. A name nothing has yet is offered as
+  Markdown, move, trash), show the space's members, rename, delete or leave
+  the space, switch the theme, log out. Commands that would change a space
+  you can only read are left out. Start with `>` for commands only. A name nothing has yet is offered as
   *Create page "…"* and *Create space "…"* once the search has finished. The
   page menu lists the same page commands.
 

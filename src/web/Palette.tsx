@@ -10,7 +10,7 @@ import { type Command, pageCommands } from './commands.ts'
 import { createPage } from './PageTree.tsx'
 import { type AppActions, allCommands, type Entry, paletteResults, parseQuery } from './palette.ts'
 import { navigate, pageHref, pathFromHref, useLocation } from './router.tsx'
-import { createSpace, deleteSpace, renameSpace } from './spaceActions.ts'
+import { createSpace, deleteSpace, leaveSpace, renameSpace } from './spaceActions.ts'
 import { setTheme } from './theme.ts'
 import { Modal, notify } from './ui.tsx'
 import { useWorkspace } from './workspace.ts'
@@ -25,7 +25,8 @@ function logOut(): void {
 }
 
 export function Palette({ onClose }: { onClose: () => void }) {
-  const { spaces, space, pages, reloadSpaces, reloadPages } = useWorkspace()
+  const { user, spaces, space, canWrite, pages, reloadSpaces, reloadPages, openMembers } =
+    useWorkspace()
   const location = useLocation()
   const [query, setQuery] = useState('')
   const [all, setAll] = useState<PageSummary[] | null>(null)
@@ -72,16 +73,19 @@ export function Palette({ onClose }: { onClose: () => void }) {
     newSpace: name => createSpace(reloadSpaces, name),
     openSpace: s => navigate(pageHref(s.slug)),
     open: path => navigate(path),
+    members: openMembers,
     renameSpace: s => renameSpace(s, reloadSpaces),
     deleteSpace: s => deleteSpace(s, reloadSpaces),
+    leaveSpace: s => leaveSpace(s, { userId: user.id, spaces, reload: reloadSpaces }),
     setTheme,
     logOut,
   }
   const commands = allCommands({
     spaces,
     space,
+    canWrite,
     page: openPage,
-    pageCommands: pageCommands(),
+    pageCommands: pageCommands(canWrite),
     actions,
   })
 
@@ -119,7 +123,8 @@ export function Palette({ onClose }: { onClose: () => void }) {
       return
     }
     // The page's commands as they are now, should it have saved or moved since.
-    const command: Command = pageCommands().find(c => c.id === entry.command.id) ?? entry.command
+    const command: Command =
+      pageCommands(canWrite).find(c => c.id === entry.command.id) ?? entry.command
     Promise.resolve()
       .then(() => command.run())
       .catch(error => notify(errorText(error), { error: true }))

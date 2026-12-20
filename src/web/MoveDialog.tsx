@@ -15,6 +15,8 @@ export function MoveDialog({
   onMoved: (page: Page) => void
 }) {
   const { spaces } = useWorkspace()
+  // A page can only go where you can write.
+  const targets = spaces.filter(s => s.level === 'write')
   const [spaceId, setSpaceId] = useState(page.spaceId)
   const [pages, setPages] = useState<PageSummary[] | null>(null)
   const [parentId, setParentId] = useState<number | null>(page.parentId)
@@ -61,7 +63,7 @@ export function MoveDialog({
               setParentId(null)
             }}
           >
-            {spaces.map(space => (
+            {targets.map(space => (
               <option key={space.id} value={space.id}>
                 {space.name}
               </option>

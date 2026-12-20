@@ -1,6 +1,13 @@
-/** Starts Athena for the browser tests on an empty database (see playwright.config.ts). */
+/**
+ * Starts Athena for the browser tests on an empty database (see playwright.config.ts), with the
+ * first admin and the users of USERS. Only the dashboard of plan 16 will create users in the
+ * browser, so they are created here before the server answers.
+ */
 
 import postgres from 'postgres'
+import { connect, migrate } from '../../src/server/db.ts'
+import { createUser, ensureFirstAdmin } from '../../src/server/users.ts'
+import { USERS } from './users.ts'
 
 const url = new URL(process.env.DATABASE_URL ?? '')
 const name = url.pathname.slice(1)
@@ -14,5 +21,15 @@ const admin = postgres(adminUrl.toString(), { onnotice: () => {} })
 await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
 await admin.unsafe(`CREATE DATABASE "${name}"`)
 await admin.end()
+
+// The admin first: ensureFirstAdmin only acts on an empty users table.
+const sql = connect(url.toString(), 1)
+await migrate(sql)
+await ensureFirstAdmin(sql, {
+  username: process.env.ADMIN_USERNAME,
+  password: process.env.ADMIN_PASSWORD,
+})
+for (const user of Object.values(USERS)) await createUser(sql, { ...user, role: 'member' })
+await sql.end()
 
 await import('../../src/server/main.ts')

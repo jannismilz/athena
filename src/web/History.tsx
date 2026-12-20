@@ -9,7 +9,7 @@ import { api, errorText, type Page, type Version, type VersionSummary } from './
 import { Breadcrumbs } from './PageView.tsx'
 import { Link, navigate, pageHref } from './router.tsx'
 import { confirm, fullTime, notify, timeAgo } from './ui.tsx'
-import { useWorkspace } from './workspace.ts'
+import { canWriteIn, useWorkspace } from './workspace.ts'
 
 const ACTION_TEXT: Record<VersionSummary['action'], string> = {
   create: 'Created',
@@ -20,6 +20,8 @@ const ACTION_TEXT: Record<VersionSummary['action'], string> = {
 
 export function History({ page }: { page: Page }) {
   const workspace = useWorkspace()
+  // Restoring writes the page, so a reader only looks.
+  const canWrite = canWriteIn(workspace.spaces, page.spaceId)
   const [versions, setVersions] = useState<VersionSummary[] | null>(null)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<number | null>(null)
@@ -144,9 +146,11 @@ export function History({ page }: { page: Page }) {
                     Compared with the page now
                   </button>
                 </fieldset>
-                <button type="button" className="button primary" onClick={restore}>
-                  Restore this version
-                </button>
+                {canWrite && (
+                  <button type="button" className="button primary" onClick={restore}>
+                    Restore this version
+                  </button>
+                )}
               </div>
               {current && base ? (
                 <Diff

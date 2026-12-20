@@ -9,6 +9,11 @@ export type Workspace = {
   spaces: Space[]
   /** The space the sidebar shows. */
   space: Space | null
+  /**
+   * You can write in `space`. Without it the app offers no control that would change it; the
+   * server's check is what protects, this only spares you a refusal.
+   */
+  canWrite: boolean
   /** The pages of `space` in tree order. */
   pages: PageSummary[]
   reloadSpaces: () => Promise<void>
@@ -16,6 +21,13 @@ export type Workspace = {
   /** Show a saved title or address in the tree without loading it again. */
   patchPage: (page: PageSummary) => void
   openPalette: () => void
+  /** Opens the members dialog of a space. */
+  openMembers: (space: Space) => void
+}
+
+/** You can write in the space with this id. */
+export function canWriteIn(spaces: Space[], spaceId: number): boolean {
+  return spaces.some(s => s.id === spaceId && s.level === 'write')
 }
 
 export const WorkspaceContext = createContext<Workspace | null>(null)
