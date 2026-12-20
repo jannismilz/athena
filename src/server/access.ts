@@ -49,15 +49,15 @@ export function readAccess(value: unknown): Access {
 }
 
 /**
- * Access as the owner sent it from the settings or the approval page: valid,
- * and without entries for spaces that do not exist.
+ * An AI login's access as its user sent it from the settings or the approval
+ * page: valid, and with entries only for spaces the user can reach, so nobody
+ * stores a level for a space that does not exist or that they have never seen.
  */
-export async function checkAccess(sql: Sql, input: unknown): Promise<Access> {
+export function checkAccess(input: unknown, user: Access): Access {
   const parsed = accessSchema.safeParse(input)
   if (!parsed.success) throw new InvalidError('Choose an access level for every space.')
-  const ids = new Set((await sql`SELECT id FROM spaces`).map(row => String(row.id)))
   const spaces = Object.fromEntries(
-    Object.entries(parsed.data.spaces).filter(([id]) => ids.has(id)),
+    Object.entries(parsed.data.spaces).filter(([id]) => levelFor(user, Number(id)) !== 'none'),
   )
   return { default: parsed.data.default, spaces }
 }
@@ -75,20 +75,35 @@ export function cleanAiName(name: string): string {
 /** The login may not do this, in a space it can see. The message is for whoever called. */
 export class AccessError extends Error {}
 
-/** What an AI is told to do when a write is refused. */
-export const ASK_TO_ALLOW = 'The owner can allow it in Athena under Settings → AI access.'
+/** What an AI is told when its own limit refuses a write. */
+export const ASK_TO_ALLOW = 'Your user can allow it in Athena under Settings → AI access.'
+
+/** What an AI is told when its user cannot write there either. */
+export const ASK_USER_OWNER =
+  "Your user cannot change it either: the space's owner can give them write access."
 
 /** What a person is told to do when a write is refused. */
 export const ASK_OWNER = "Ask the space's owner for write access."
 
 /** What differs between a person and an AI login. */
 export type Who = {
+  /** What the login may do. For an AI, already limited by its user. */
   access: Access
+  /**
+   * What the login's user can reach, before any limit of the login's own. For a
+   * person the same as `access`, which is the default.
+   */
+  userAccess?: Access
   /** Owns the spaces this login creates. */
   userId: number
   canCreateSpaces: boolean
-  /** Ends the message when a write is refused, such as "Ask the space's owner for write access." */
+  /** Ends the message when the login's own limit refuses a write. */
   ask: string
+  /**
+   * Ends the message when the user cannot write there either. Defaults to
+   * "Ask the space's owner for write access."
+   */
+  askOwner?: string
 }
 
 /** A page by id; only `id` is read, the rest is loaded again. */
@@ -110,6 +125,8 @@ export class GuardedWiki {
   readonly canCreateSpaces: boolean
   /** The login's access, with the spaces it creates during this request. */
   readonly access: Access
+  /** What the login's user can reach, with the spaces created during this request. */
+  private readonly userAccess: Access
 
   private constructor(
     private readonly pages: PageService,
@@ -117,6 +134,8 @@ export class GuardedWiki {
     private spaces: Space[],
   ) {
     this.access = { default: who.access.default, spaces: { ...who.access.spaces } }
+    const user = who.userAccess ?? who.access
+    this.userAccess = { default: user.default, spaces: { ...user.spaces } }
     this.readable = spaces.filter(s => this.level(s.id) !== 'none').map(s => s.id)
     this.canCreateSpaces = who.canCreateSpaces
     // A login that may create spaces can always write into the one it creates.
@@ -213,28 +232,35 @@ export class GuardedWiki {
     const space = await this.pages.createSpace(name, this.who.userId)
     this.spaces = [...this.spaces, space]
     this.access.spaces[String(space.id)] = 'write'
+    this.userAccess.spaces[String(space.id)] = 'write'
     this.readable.push(space.id)
     return space
   }
 
   /**
    * A space by name, created on first use, for save_conversation and
-   * capture_note. Looked up without the filter: a space that exists but may
-   * not be written must not turn into "Conversations 2". Its name is in the
-   * tool descriptions anyway, so saying that it exists gives nothing away.
+   * capture_note. Looked up among the spaces the user can reach, before the
+   * login's own limit: a space the user has but the login may not write must
+   * not turn into a second "Conversations", and a space of someone else's the
+   * user cannot reach must neither be used nor named. Among several, the one
+   * the user owns wins, then the oldest.
    */
   async ensureSpace(name: string): Promise<Space> {
-    const found = await this.pages.resolve(slugify(name))
-    if (found?.kind === 'space') {
-      const level = this.level(found.space.id)
-      if (level === 'write') return found.space
-      throw new AccessError(
-        level === 'read'
-          ? `You can read "${found.space.name}", but not change it. ${this.who.ask}`
-          : `You cannot write to "${found.space.name}". ${this.who.ask}`,
-      )
-    }
-    return this.createSpace(name)
+    const slug = slugify(name)
+    const found = this.spaces
+      .filter(s => levelFor(this.userAccess, s.id) !== 'none' && slugify(s.name) === slug)
+      .sort((a, b) => {
+        const owned = Number(b.ownerId === this.who.userId) - Number(a.ownerId === this.who.userId)
+        return owned || a.id - b.id
+      })[0]
+    if (!found) return this.createSpace(name)
+    const level = this.level(found.id)
+    if (level === 'write') return found
+    throw new AccessError(
+      level === 'read'
+        ? `You can read "${found.name}", but not change it. ${this.askFor(found.id)}`
+        : `You cannot write to "${found.name}". ${this.askFor(found.id)}`,
+    )
   }
 
   async createPage(
@@ -345,7 +371,16 @@ export class GuardedWiki {
     if (level === 'write') return
     if (level === 'none') throw new NotFoundError(`No space with id ${spaceId}.`)
     const space = this.spaces.find(s => s.id === spaceId) ?? (await this.pages.getSpace(spaceId))
-    throw new AccessError(`You can read "${space.name}", but not change it. ${this.who.ask}`)
+    throw new AccessError(
+      `You can read "${space.name}", but not change it. ${this.askFor(spaceId)}`,
+    )
+  }
+
+  /** Who can lift a refusal in a space: the login's user, or only the space's owner. */
+  private askFor(spaceId: number): string {
+    return levelFor(this.userAccess, spaceId) === 'write'
+      ? this.who.ask
+      : (this.who.askOwner ?? ASK_OWNER)
   }
 }
 

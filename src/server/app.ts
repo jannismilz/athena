@@ -82,9 +82,6 @@ export function buildApp(services: Services, options: { distDir?: string } = {})
   app.route('/', authRoutes(auth))
 
   app.use('/api/*', auth.requireLogin())
-  // AI logins belong to no user yet and reach every space their access names,
-  // so only an admin manages them until plan 14 gives each one its user.
-  app.use('/api/ai/*', auth.requireAdmin())
   app.route('/api', apiRoutes(services))
   app.route('/api', searchRoutes(services))
   app.route('/api', statsRoutes(services))

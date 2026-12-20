@@ -62,7 +62,7 @@ test('an error stays in the dialog, which stays open', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: 'New token' })
   await dialog.getByLabel(/^Name/).fill(name)
   await dialog.getByRole('button', { name: 'Create' }).click()
-  await expect(dialog.getByRole('alert')).toContainText('already exists')
+  await expect(dialog.getByRole('alert')).toContainText('You already have a token named')
   await expect(dialog).toBeVisible()
 })
 

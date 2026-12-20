@@ -163,7 +163,8 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
 }
 
 function AiAccess() {
-  const { spaces } = useWorkspace()
+  // Only your own spaces, and only your own logins: an AI never reaches more than you.
+  const { spaces, user } = useWorkspace()
   const [editing, setEditing] = useState<Editing | null>(null)
   const [tokens, setTokens] = useState<NamedToken[] | null>(null)
   const [clients, setClients] = useState<ConnectedClient[] | null>(null)
@@ -226,9 +227,10 @@ function AiAccess() {
       <h2>AI access</h2>
       <p className="muted">
         AI clients connect to <code>{location.origin}/mcp</code>. Claude and other OAuth clients ask
-        for your approval once. Others use a named token. Each one appears under its name in the
-        page history, and can read and write only the spaces you allow. A change applies to its next
-        call.
+        for your approval once. Others use a named token. These are your own: each one appears in
+        the page history under its name and yours, such as <em>Claude ({user.username})</em>, and
+        can reach at most what you can, in the spaces you allow. A change, here or in your spaces,
+        applies to its next call.
       </p>
       {error && <p className="error">{error}</p>}
 

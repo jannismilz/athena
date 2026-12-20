@@ -519,48 +519,48 @@ describe('space access', () => {
       cara: 200,
     },
     'GET /api/stats': { run: n => as(n, 'GET', '/api/stats'), anna: 200, ben: 200, cara: 200 },
-    // AI logins reach spaces by their own access until plan 14 gives them a user: admins only.
+    // Everyone manages their own AI logins; another user's answers like a missing one.
     'GET /api/ai/tokens': {
       run: n => as(n, 'GET', '/api/ai/tokens'),
       anna: 200,
-      ben: 403,
-      cara: 403,
+      ben: 200,
+      cara: 200,
     },
     'POST /api/ai/tokens': {
       run: n => as(n, 'POST', '/api/ai/tokens', { name: `Token of ${n}` }),
       anna: 201,
-      ben: 403,
-      cara: 403,
+      ben: 201,
+      cara: 201,
     },
     'PATCH /api/ai/tokens/:id': {
       run: async n => as(n, 'PATCH', `/api/ai/tokens/${await annaToken()}`, { name: `R${n}` }),
       anna: 200,
-      ben: 403,
-      cara: 403,
+      ben: 404,
+      cara: 404,
     },
     'DELETE /api/ai/tokens/:id': {
       run: async n => as(n, 'DELETE', `/api/ai/tokens/${await annaToken()}`),
       anna: 204,
-      ben: 403,
-      cara: 403,
+      ben: 404,
+      cara: 404,
     },
     'GET /api/ai/clients': {
       run: n => as(n, 'GET', '/api/ai/clients'),
       anna: 200,
-      ben: 403,
-      cara: 403,
+      ben: 200,
+      cara: 200,
     },
     'PATCH /api/ai/clients/:id': {
       run: n => as(n, 'PATCH', '/api/ai/clients/none', { name: 'X' }),
       anna: 404,
-      ben: 403,
-      cara: 403,
+      ben: 404,
+      cara: 404,
     },
     'DELETE /api/ai/clients/:id': {
       run: n => as(n, 'DELETE', '/api/ai/clients/none'),
       anna: 404,
-      ben: 403,
-      cara: 403,
+      ben: 404,
+      cara: 404,
     },
   }
 

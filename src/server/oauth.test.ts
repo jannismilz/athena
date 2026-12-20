@@ -15,6 +15,7 @@ import { actorFromClient } from './oauth.ts'
 import { PageService } from './pages.ts'
 import type { Services } from './services.ts'
 import { testDatabase, testUser } from './testing.ts'
+import type { UserRecord } from './users.ts'
 
 const sql = await testDatabase()
 const config = loadConfig({
@@ -236,7 +237,7 @@ describe('the authorization flow', () => {
     expect(first.body).toMatchObject({ token_type: 'Bearer', expires_in: 3600 })
     expect((await token(exchange)).body.error).toBe('invalid_grant')
 
-    // The access token works at /mcp, and the history names Claude.
+    // The access token works at /mcp, and the history names Claude and whose it is.
     const claude = await mcpClient(first.body.access_token)
     await claude.callTool({ name: 'create_space', arguments: { name: 'Notes' } })
     await claude.callTool({
@@ -245,7 +246,7 @@ describe('the authorization flow', () => {
     })
     const found = await pages.resolve('notes/hello')
     const versions = await pages.listVersions(found?.kind === 'page' ? found.page.id : 0)
-    expect(versions.map(v => [v.author, v.authorKind])).toEqual([['Claude', 'ai']])
+    expect(versions.map(v => [v.author, v.authorKind])).toEqual([['Claude (admin)', 'ai']])
 
     // Refresh rotates: the new pair works, the old pair is dead.
     const refreshed = await token({
@@ -507,7 +508,7 @@ describe('names and permissions', () => {
     })
     const found = await pages.resolve('field-notes/birds')
     const versions = await pages.listVersions(found?.kind === 'page' ? found.page.id : 0)
-    expect(versions.map(v => v.author)).toEqual(['Claude Work'])
+    expect(versions.map(v => v.author)).toEqual(['Claude Work (admin)'])
 
     const [row] = await sql`SELECT name, access FROM oauth_clients WHERE id = ${client.client_id}`
     expect(row).toEqual({
@@ -609,7 +610,7 @@ describe('names and permissions', () => {
 
   test('migrated rows have full access', async () => {
     await sql`INSERT INTO oauth_clients (id, name, metadata) VALUES ('old', 'Old', '{}'::jsonb)`
-    await sql`INSERT INTO tokens (name, hash) VALUES ('Old Token', 'x')`
+    await sql`INSERT INTO tokens (user_id, name, hash) VALUES (${admin.id}, 'Old Token', 'x')`
     const [client] = await sql`SELECT access FROM oauth_clients WHERE id = 'old'`
     const [token] = await sql`SELECT access FROM tokens WHERE name = 'Old Token'`
     expect(client!.access).toEqual(FULL_ACCESS)
@@ -617,22 +618,113 @@ describe('names and permissions', () => {
   })
 })
 
-test('only an admin can approve an AI, until AI logins belong to a user', async () => {
-  const member = await testUser(sql, 'mia', 'member')
-  const memberBrowser = { cookie: `${SESSION_COOKIE}=${auth.mintSession(member)}`, origin: ORIGIN }
-  const { body: client } = await register()
-  const { challenge } = pkce()
-  const url = authorizeUrl(client.client_id, challenge)
+describe('clients per user', () => {
+  const browserOf = (user: UserRecord) => ({
+    cookie: `${SESSION_COOKIE}=${auth.mintSession(user)}`,
+    origin: ORIGIN,
+  })
 
-  const page = await app.request(url, { headers: { cookie: memberBrowser.cookie } })
-  expect(page.status).toBe(403)
-  const html = await page.text()
-  expect(html).toContain('Only an admin can connect an AI')
-  expect(html).not.toContain('name="grant"')
+  test('any user can approve a client; it is theirs, and only their settings list it', async () => {
+    const mia = await testUser(sql, 'mia', 'member')
+    const miaBrowser = browserOf(mia)
+    const own = await pages.createSpace('Mias Garden', mia.id)
+    const { body: client } = await register()
+    const url = authorizeUrl(client.client_id, pkce().challenge)
 
-  // A grant shown to the admin does not let the member approve it either.
-  const approved = await decide(await consentGrant(url), 'allow', memberBrowser)
-  expect(approved.status).toBe(403)
-  const [row] = await sql`SELECT approved_at FROM oauth_clients WHERE id = ${client.client_id}`
-  expect(row!.approved_at).toBeNull()
+    // The form offers only mia's spaces, none of the admin's.
+    const page = await app.request(url, { headers: { cookie: miaBrowser.cookie } })
+    expect(page.status).toBe(200)
+    const html = await page.text()
+    expect(html).toContain('Mias Garden')
+    expect(html).not.toContain('Diary')
+    expect([...html.matchAll(/name="space_(\d+)"/g)].map(m => Number(m[1]))).toEqual([own.id])
+    const grant = /name="grant" value="([^"]+)"/.exec(html)![1]!
+
+    // A level for a space mia cannot reach is not stored, even if the form sends one.
+    const [diary] = await sql`SELECT id FROM spaces WHERE name = 'Diary'`
+    const approved = await decide(grant, 'allow', miaBrowser, {
+      name: 'Claude',
+      default: 'write',
+      [`space_${diary!.id}`]: 'read',
+    })
+    expect(approved.status).toBe(303)
+    const [row] =
+      await sql`SELECT user_id, access FROM oauth_clients WHERE id = ${client.client_id}`
+    expect(row).toEqual({ user_id: mia.id, access: FULL_ACCESS })
+
+    const listed = async (as: { cookie: string; origin: string }) =>
+      (
+        (await (await app.request('/api/ai/clients', { headers: as })).json()) as Array<{
+          id: string
+        }>
+      ).map(c => c.id)
+    expect(await listed(miaBrowser)).toContain(client.client_id)
+    expect(await listed(browser)).not.toContain(client.client_id)
+
+    // The admin can neither change nor disconnect it.
+    const changed = await app.request(`/api/ai/clients/${client.client_id}`, {
+      method: 'PATCH',
+      headers: { ...browser, 'content-type': 'application/json' },
+      body: JSON.stringify({ access: FULL_ACCESS }),
+    })
+    expect(changed.status).toBe(404)
+    const removed = await app.request(`/api/ai/clients/${client.client_id}`, {
+      method: 'DELETE',
+      headers: browser,
+    })
+    expect(removed.status).toBe(404)
+  })
+
+  test('a second user opening /authorize for an approved client gets an error and no code', async () => {
+    const nora = await testUser(sql, 'nora', 'member')
+    const noraBrowser = browserOf(nora)
+    const { client } = await connectClaude()
+    const codes = async () =>
+      (await sql`SELECT count(*)::int AS n FROM oauth_tokens WHERE kind = 'code'`)[0]!.n as number
+    const before = await codes()
+    const url = authorizeUrl(client.client_id, pkce().challenge)
+
+    const page = await app.request(url, { headers: { cookie: noraBrowser.cookie } })
+    expect(page.status).toBe(403)
+    const html = await page.text()
+    expect(html).toContain('This connection belongs to another user. Start it again from the AI.')
+    expect(html).not.toContain('name="grant"')
+    expect(page.headers.get('location')).toBeNull()
+
+    // A grant of nora's own, signed before the admin approved, is refused when she posts it.
+    const { body: fresh } = await register()
+    const freshUrl = authorizeUrl(fresh.client_id, pkce().challenge)
+    const noraPage = await app.request(freshUrl, { headers: { cookie: noraBrowser.cookie } })
+    const noraGrant = /name="grant" value="([^"]+)"/.exec(await noraPage.text())![1]!
+    await decide(await consentGrant(freshUrl), 'allow')
+    const late = await decide(noraGrant, 'allow', noraBrowser)
+    expect(late.status).toBe(403)
+    expect(late.headers.get('location')).toBeNull()
+    expect(await codes()).toBe(before + 1)
+    const [row] = await sql`SELECT user_id FROM oauth_clients WHERE id = ${fresh.client_id}`
+    expect(row!.user_id).toBe(admin.id)
+  })
+
+  test('a client approved by a deleted user stops working', async () => {
+    const otto = await testUser(sql, 'otto', 'member')
+    const ottoBrowser = browserOf(otto)
+    const { body: client } = await register()
+    const { verifier, challenge } = pkce()
+    const url = authorizeUrl(client.client_id, challenge)
+    const page = await app.request(url, { headers: { cookie: ottoBrowser.cookie } })
+    const grant = /name="grant" value="([^"]+)"/.exec(await page.text())![1]!
+    const approved = await decide(grant, 'allow', ottoBrowser)
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
+    const tokens = await token({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      client_id: client.client_id,
+      redirect_uri: CALLBACK,
+    })
+    expect(await mcpStatus(tokens.body.access_token)).toBe(200)
+    await sql`DELETE FROM users WHERE id = ${otto.id}`
+    expect(await mcpStatus(tokens.body.access_token)).toBe(401)
+    expect(await sql`SELECT 1 FROM oauth_clients WHERE id = ${client.client_id}`).toHaveLength(0)
+  })
 })

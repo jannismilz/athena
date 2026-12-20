@@ -11,11 +11,13 @@ import {
   LEVELS,
   type Level,
   levelFor,
+  limitAccess,
 } from '../shared/access.ts'
 import {
   AccessError,
   ASK_OWNER,
   ASK_TO_ALLOW,
+  ASK_USER_OWNER,
   checkAccess,
   cleanAiName,
   GuardedWiki,
@@ -32,7 +34,7 @@ import {
   PageService,
   type Space,
 } from './pages.ts'
-import { setMember } from './spaces.ts'
+import { accessFor, setMember } from './spaces.ts'
 import { ME, testDatabase, testUser } from './testing.ts'
 
 const sql = await testDatabase()
@@ -40,14 +42,18 @@ const pages = new PageService(sql, { normalize: text => text })
 const AI: Actor = { name: 'Helper', kind: 'ai' }
 const owner = await testUser(sql)
 
-/** The guard as the MCP handler opens it for an AI login. */
-const asAi = (access: Access) =>
-  GuardedWiki.open(pages, {
-    access,
-    userId: owner.id,
+/** The guard as the MCP handler opens it for an AI login of `user`, by default the owner. */
+const asAi = async (access: Access, user = owner) => {
+  const userAccess = await accessFor(sql, user.id)
+  return GuardedWiki.open(pages, {
+    access: limitAccess(userAccess, access),
+    userAccess,
+    userId: user.id,
     canCreateSpaces: access.default === 'write',
     ask: ASK_TO_ALLOW,
+    askOwner: ASK_USER_OWNER,
   })
+}
 
 describe('the rules', () => {
   const access: Access = { default: 'read', spaces: { '1': 'write', '4': 'none' } }
@@ -104,15 +110,49 @@ describe('the rules', () => {
     expect(() => cleanAiName('x'.repeat(61))).toThrow(InvalidError)
   })
 
-  test('checkAccess refuses unknown levels and drops spaces that do not exist', async () => {
-    const space = await pages.createSpace('Existing', owner.id)
+  test('checkAccess refuses unknown levels and drops spaces the user cannot reach', async () => {
+    const user: Access = { default: 'none', spaces: { '7': 'write', '8': 'read' } }
     expect(
-      await checkAccess(sql, { default: 'read', spaces: { [space.id]: 'write', '99999': 'none' } }),
-    ).toEqual({ default: 'read', spaces: { [space.id]: 'write' } })
-    await expect(checkAccess(sql, { default: 'everything', spaces: {} })).rejects.toThrow(
-      InvalidError,
-    )
-    await expect(checkAccess(sql, { default: 'read' })).rejects.toThrow(InvalidError)
+      checkAccess(
+        { default: 'read', spaces: { '7': 'none', '8': 'write', '9': 'write', '99999': 'none' } },
+        user,
+      ),
+    ).toEqual({ default: 'read', spaces: { '7': 'none', '8': 'write' } })
+    expect(() => checkAccess({ default: 'everything', spaces: {} }, user)).toThrow(InvalidError)
+    expect(() => checkAccess({ default: 'read' }, user)).toThrow(InvalidError)
+  })
+
+  test('limitAccess takes the lower of the two levels in every space', () => {
+    for (const userLevel of ['read', 'write'] as const) {
+      for (const loginLevel of LEVELS) {
+        const lower = LEVELS[Math.min(LEVELS.indexOf(userLevel), LEVELS.indexOf(loginLevel))]!
+        const user: Access = { default: 'none', spaces: { '1': userLevel } }
+        // The same, whether the login names the space or its default covers it.
+        for (const login of [
+          { default: 'write', spaces: { '1': loginLevel } },
+          { default: loginLevel, spaces: {} },
+        ] as Access[]) {
+          const limited = limitAccess(user, login)
+          expect(limited.default).toBe('none')
+          expect(levelFor(limited, 1)).toBe(lower)
+          // A space that ends at no access is left out, not stored as none.
+          expect('1' in limited.spaces).toBe(lower !== 'none')
+        }
+      }
+    }
+  })
+
+  test('limitAccess leaves out a space only the login names', () => {
+    const user: Access = { default: 'none', spaces: { '1': 'write' } }
+    const login: Access = { default: 'none', spaces: { '1': 'read', '2': 'write' } }
+    expect(limitAccess(user, login)).toEqual({ default: 'none', spaces: { '1': 'read' } })
+    // A user's default never counts: the user lists every space they reach.
+    expect(limitAccess({ default: 'write', spaces: {} }, FULL_ACCESS)).toEqual(NO_ACCESS)
+  })
+
+  test('a login with full access under a user with one read-only space can only read it', () => {
+    const user: Access = { default: 'none', spaces: { '5': 'read' } }
+    expect(limitAccess(user, FULL_ACCESS)).toEqual({ default: 'none', spaces: { '5': 'read' } })
   })
 })
 
@@ -296,8 +336,9 @@ describe('GuardedWiki', () => {
         wiki.createSpace(`Made by ${level}`),
       )
     }
-    const reader = await asAi({ default: 'read', spaces: {} })
+    // A space made after the login was set up: its default covers it from the next call.
     const later = await pages.createSpace('Later', owner.id)
+    const reader = await asAi({ default: 'read', spaces: {} })
     expect(await reader.resolve('later')).not.toBeNull()
     await expect(reader.createPage({ spaceId: later.id, title: 'X' }, AI)).rejects.toThrow(
       AccessError,
@@ -333,7 +374,7 @@ describe('GuardedWiki', () => {
     const error = await wiki.trashPage(pagesIn.read).catch(e => e)
     expect(error).toBeInstanceOf(AccessError)
     expect(error.message).toBe(
-      'You can read "Level read", but not change it. The owner can allow it in Athena under ' +
+      'You can read "Level read", but not change it. Your user can allow it in Athena under ' +
         'Settings → AI access.',
     )
   })
@@ -414,6 +455,57 @@ describe('GuardedWiki', () => {
     expect(await left('write')).toBe(false)
     expect(await left('read')).toBe(true)
     expect(await left('none')).toBe(true)
+  })
+})
+
+describe("a user's AI", () => {
+  test('can never do more than its user, and says who can lift a refusal', async () => {
+    const cleo = await testUser(sql, 'cleo', 'member')
+    const club = await pages.createSpace('Club', owner.id)
+    const page = await pages.createPage({ spaceId: club.id, title: 'Rules' }, ME)
+    await pages.createSpace('Hidden Hall', owner.id)
+
+    const before = await asAi(FULL_ACCESS, cleo)
+    expect(await before.listSpaces()).toEqual([])
+    expect(before.canWriteSomewhere).toBe(true)
+
+    await setMember(sql, club.id, cleo.id, 'read')
+    const reader = await asAi(FULL_ACCESS, cleo)
+    expect((await reader.listSpaces()).map(s => s.name)).toEqual(['Club'])
+    expect(reader.writable).toEqual([])
+    const refused = await reader.trashPage(page).catch(e => e)
+    expect(refused).toBeInstanceOf(AccessError)
+    expect(refused.message).toBe(`You can read "Club", but not change it. ${ASK_USER_OWNER}`)
+
+    // With write access, the login's own limit is what refuses, and the user can lift it.
+    await setMember(sql, club.id, cleo.id, 'write')
+    const limited = await asAi({ default: 'read', spaces: {} }, cleo)
+    expect((await limited.trashPage(page).catch(e => e)).message).toBe(
+      `You can read "Club", but not change it. ${ASK_TO_ALLOW}`,
+    )
+    expect((await (await asAi(FULL_ACCESS, cleo)).trashPage(page)) > 0).toBe(true)
+  })
+
+  test("ensureSpace looks only at the user's spaces, preferring their own, then the oldest", async () => {
+    const dora = await testUser(sql, 'dora', 'member')
+    const eli = await testUser(sql, 'eli', 'member')
+    const doras = await pages.createSpace('Journal', dora.id)
+    // eli cannot reach dora's Journal, so he gets his own, at another address.
+    const elis = await (await asAi(FULL_ACCESS, eli)).ensureSpace('Journal')
+    expect(elis.id).not.toBe(doras.id)
+    expect(elis.ownerId).toBe(eli.id)
+    expect(elis.slug).toBe('journal-2')
+    // Once he is in dora's too, his own still wins.
+    await setMember(sql, doras.id, eli.id, 'write')
+    expect((await (await asAi(FULL_ACCESS, eli)).ensureSpace('Journal')).id).toBe(elis.id)
+    // dora reaches both after eli adds her: her own wins.
+    await setMember(sql, elis.id, dora.id, 'write')
+    expect((await (await asAi(FULL_ACCESS, dora)).ensureSpace('Journal')).id).toBe(doras.id)
+    // Of two that are not his own, the oldest.
+    const fay = await testUser(sql, 'fay', 'member')
+    await setMember(sql, elis.id, fay.id, 'write')
+    await setMember(sql, doras.id, fay.id, 'write')
+    expect((await (await asAi(FULL_ACCESS, fay)).ensureSpace('Journal')).id).toBe(doras.id)
   })
 })
 

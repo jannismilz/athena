@@ -15,7 +15,9 @@ import { startFakeEmbeddings } from './fake-embeddings.ts'
 import { indexPending, syncModel } from './indexer.ts'
 import { PageService, type Space } from './pages.ts'
 import type { Services } from './services.ts'
+import { removeMember, setMember } from './spaces.ts'
 import { ME, testDatabase, testUser } from './testing.ts'
+import type { UserRecord } from './users.ts'
 
 const sql = await testDatabase()
 const fake = startFakeEmbeddings()
@@ -36,10 +38,20 @@ const browser = {
   origin: config.PUBLIC_URL,
 }
 
-async function createToken(name: string, access?: Access): Promise<{ id: number; token: string }> {
+const browserOf = (user: UserRecord) => ({
+  cookie: `${SESSION_COOKIE}=${auth.mintSession(user)}`,
+  origin: config.PUBLIC_URL,
+})
+
+/** A token of the admin's, or of the user whose browser is given. */
+async function createToken(
+  name: string,
+  access?: Access,
+  as = browser,
+): Promise<{ id: number; token: string }> {
   const response = await app.request('/api/ai/tokens', {
     method: 'POST',
-    headers: { ...browser, 'content-type': 'application/json' },
+    headers: { ...as, 'content-type': 'application/json' },
     body: JSON.stringify({ name, access }),
   })
   expect(response.status).toBe(201)
@@ -167,7 +179,11 @@ describe('tools', () => {
     expect(dns.data.url).toBe('https://wiki.example.com/p/work/servers/dns')
 
     const page = await call(cursor, 'get_page', { path: '/p/work/servers/dns' })
-    expect(page.data).toMatchObject({ path: 'work/servers/dns', rev: 1, updatedBy: 'Cursor' })
+    expect(page.data).toMatchObject({
+      path: 'work/servers/dns',
+      rev: 1,
+      updatedBy: 'Cursor (admin)',
+    })
     expect(page.data.markdown).toContain('example.com')
 
     const outline = await call(cursor, 'get_page_structure', { path: 'work/servers/dns' })
@@ -273,8 +289,8 @@ describe('tools', () => {
     })
     const history = await call(cursor, 'get_page_history', { path: 'work/name-servers' })
     const authors = history.data.versions.map((v: { author: string }) => v.author)
-    expect(authors[0]).toBe('Claude Desktop')
-    expect(authors).toContain('Cursor')
+    expect(authors[0]).toBe('Claude Desktop (admin)')
+    expect(authors).toContain('Cursor (admin)')
     expect(history.data.versions.every((v: { authorKind: string }) => v.authorKind === 'ai')).toBe(
       true,
     )
@@ -287,7 +303,7 @@ describe('tools', () => {
     expect(restored.ok).toBe(true)
     const page = await call(cursor, 'get_page', { path: restored.data.path })
     expect(page.data.markdown).toBe('host: a\nhost: b\nport: 53\n')
-    expect(page.data.updatedBy).toBe('Claude Desktop')
+    expect(page.data.updatedBy).toBe('Claude Desktop (admin)')
   })
 
   test('move_page moves and renames, keeping the old address', async () => {
@@ -362,9 +378,9 @@ describe('tools', () => {
     const after = await sql`SELECT count(*)::int AS n FROM events`
     expect(after[0]!.n - before[0]!.n).toBe(2)
     expect(rows[1]).toMatchObject({
-      // Until AI logins have users of their own, their calls count for the first admin.
+      // The calls count in the statistics of the token's user.
       user_id: admin.id,
-      actor: 'Cursor',
+      actor: 'Cursor (admin)',
       tool: 'search_knowledge',
       query: 'zones',
       result_count: expect.any(Number),
@@ -372,7 +388,7 @@ describe('tools', () => {
       ok: true,
     })
     expect(rows[0]).toMatchObject({
-      actor: 'Cursor',
+      actor: 'Cursor (admin)',
       tool: 'edit_page',
       page_path: 'inbox/call-isp',
       ok: false,
@@ -587,7 +603,7 @@ describe('permissions', () => {
     const result = await call(limited, 'search_knowledge', { query: 'kitten' })
     expect(result.text).not.toContain('secret')
     const [event] = await sql`
-      SELECT keyword_hits FROM events WHERE actor = 'Limited' AND query = ${secretWord}
+      SELECT keyword_hits FROM events WHERE actor = 'Limited (admin)' AND query = ${secretWord}
       ORDER BY id DESC LIMIT 1
     `
     expect(event!.keyword_hits).toBe(0)
@@ -694,8 +710,8 @@ describe('permissions', () => {
     await call(client, 'append_to_page', { path: created.data.path, heading: 'A', content: 'b' })
     const history = await call(client, 'get_page_history', { path: created.data.path })
     expect(history.data.versions.map((v: { author: string }) => v.author)).toEqual([
-      'Changed',
-      'Changing',
+      'Changed (admin)',
+      'Changing (admin)',
     ])
   })
 
@@ -761,6 +777,211 @@ describe('permissions', () => {
     expect(instructions).toContain('You can only read: "Library".')
     expect(instructions).toContain('"Open"')
     expect(instructions).not.toContain('Secret')
-    expect(cursor.getInstructions()).not.toContain('limited')
+    expect(cursor.getInstructions()).not.toContain('Your access is limited')
+  })
+})
+
+// ── Users ─────────────────────────────────────────────────────────────────
+
+describe('AI logins per user', () => {
+  /** In a page of anna's that ben cannot reach. */
+  const annasWord = 'quetzalcoatlus'
+  let anna: UserRecord
+  let ben: UserRecord
+  let open: Space
+  let bens: Space
+  let benClient: Client
+  let annaClient: Client
+  const annasPaths: string[] = []
+
+  beforeAll(async () => {
+    anna = await testUser(sql, 'anna', 'member')
+    ben = await testUser(sql, 'ben', 'member')
+    const diary = await pages.createSpace('Annas Diary', anna.id)
+    // Also says "turtle", for a search by meaning without the word.
+    const page = await pages.createPage(
+      {
+        spaceId: diary.id,
+        title: 'Hidden Notes',
+        markdown: `The ${annasWord} is a turtle that sleeps.\n`,
+      },
+      { name: 'anna', kind: 'human' },
+    )
+    annasPaths.push(page.path, diary.slug)
+    open = await pages.createSpace('Open Club', anna.id)
+    await pages.createPage({ spaceId: open.id, title: 'Rules', markdown: 'Be kind.' }, ME)
+    await setMember(sql, open.id, ben.id, 'read')
+    bens = await pages.createSpace('Bens Lab', ben.id)
+    await pages.createPage({ spaceId: bens.id, title: 'Bench', markdown: 'Tortoise care.' }, ME)
+    await sql`UPDATE pages SET index_after = now()`
+    const embeddings = embeddingsFor(config)
+    await syncModel(sql, embeddings.model)
+    await indexPending(sql, embeddings)
+
+    benClient = await connect((await createToken('Cursor', undefined, browserOf(ben))).token)
+    annaClient = await connect((await createToken('Cursor', undefined, browserOf(anna))).token)
+  })
+
+  test("ben's full-access token sees only ben's spaces, in every answer", async () => {
+    const answers = [
+      await call(benClient, 'list_spaces'),
+      await call(benClient, 'list_pages'),
+      await call(benClient, 'search_knowledge', { query: annasWord }),
+      await call(benClient, 'search_knowledge', { query: 'turtle' }),
+      await call(benClient, 'get_wiki_stats'),
+    ]
+    expect(answers[0]!.data.map((space: { name: string }) => space.name).sort()).toEqual([
+      'Bens Lab',
+      'Open Club',
+    ])
+    for (const answer of answers) {
+      expect(answer.text).not.toContain(annasWord)
+      expect(answer.text).not.toContain('Annas Diary')
+      expect(answer.text).not.toContain(annasPaths[1]!)
+      // Nor the admin's spaces from the tests above.
+      expect(answer.text).not.toContain('"work"')
+    }
+    // Her page answers like a missing one, which only repeats the path ben gave.
+    for (const tool of ['get_page', 'get_page_history']) {
+      const hidden = await call(benClient, tool, { path: annasPaths[0]! })
+      const missing = await call(benClient, tool, { path: 'bens-lab/nothing' })
+      expect(hidden.ok).toBe(false)
+      expect(hidden.text).toBe(missing.text.replace('bens-lab/nothing', annasPaths[0]!))
+    }
+    expect(benClient.getInstructions()).toContain('You can only read: "Open Club".')
+    expect(benClient.getInstructions()).not.toContain('Annas Diary')
+    // anna's own token finds it.
+    const found = await call(annaClient, 'search_knowledge', { query: annasWord })
+    expect(found.text).toContain(annasWord)
+  })
+
+  test('ben reads Open Club: his token cannot write there, but writes in his own space', async () => {
+    const rules = await call(benClient, 'get_page', { path: 'open-club/rules' })
+    expect(rules.ok).toBe(true)
+    const refused = await call(benClient, 'append_to_page', {
+      path: 'open-club/rules',
+      heading: 'More',
+      content: 'Mine.',
+    })
+    expect(refused.ok).toBe(false)
+    expect(refused.text).toContain('You can read "Open Club", but not change it.')
+    // His user cannot write there either, so Settings would not help.
+    expect(refused.text).toContain("the space's owner can give them write access")
+    expect((await pages.getPage(rules.data.id)).markdown).toBe('Be kind.')
+
+    const written = await call(benClient, 'append_to_page', {
+      path: 'bens-lab/bench',
+      heading: 'More',
+      content: 'Feed daily.',
+    })
+    expect(written.ok).toBe(true)
+  })
+
+  test("the history shows the AI's name and its user", async () => {
+    const history = await call(benClient, 'get_page_history', { path: 'bens-lab/bench' })
+    expect(history.data.versions[0].author).toBe('Cursor (ben)')
+    const [event] = await sql`SELECT user_id, actor FROM events ORDER BY id DESC LIMIT 1`
+    expect(event).toEqual({ user_id: ben.id, actor: 'Cursor (ben)' })
+  })
+
+  test("removing ben from Open Club applies to his client's next call", async () => {
+    const names = async () =>
+      (await call(benClient, 'list_spaces')).data.map((space: { name: string }) => space.name)
+    expect(await names()).toContain('Open Club')
+    await removeMember(sql, open.id, ben.id)
+    expect(await names()).toEqual(['Bens Lab'])
+    expect((await call(benClient, 'get_page', { path: 'open-club/rules' })).ok).toBe(false)
+    await setMember(sql, open.id, ben.id, 'read')
+  })
+
+  test('save_conversation gives ben his own space while anna owns one, and never names hers', async () => {
+    const annas = await call(annaClient, 'save_conversation', { title: 'Hers', content: 'x' })
+    expect(annas.ok).toBe(true)
+    const annasSlug = annas.data.path.split('/')[0]
+    const [annasSpace] = await sql`SELECT owner_id FROM spaces WHERE slug = ${annasSlug}`
+    expect(annasSpace!.owner_id).toBe(anna.id)
+
+    const his = await call(benClient, 'save_conversation', { title: 'His', content: 'y' })
+    expect(his.ok).toBe(true)
+    const hisSlug = his.data.path.split('/')[0]
+    expect(hisSlug).not.toBe(annasSlug)
+    expect(his.text).not.toContain(`${annasSlug}/`)
+    const [hisSpace] = await sql`SELECT name, owner_id FROM spaces WHERE slug = ${hisSlug}`
+    expect(hisSpace).toEqual({ name: 'Conversations', owner_id: ben.id })
+    // The next one goes into the same space.
+    const again = await call(benClient, 'save_conversation', { title: 'Again', content: 'z' })
+    expect(again.data.path.split('/')[0]).toBe(hisSlug)
+  })
+
+  test("a space created through create_space belongs to the token's user", async () => {
+    const created = await call(benClient, 'create_space', { name: 'Bens Garage' })
+    expect(created.ok).toBe(true)
+    const [row] = await sql`SELECT owner_id FROM spaces WHERE slug = ${created.data.slug}`
+    expect(row!.owner_id).toBe(ben.id)
+    // anna cannot see it.
+    const annas = await call(annaClient, 'list_spaces')
+    expect(annas.text).not.toContain('Bens Garage')
+  })
+
+  test('two users can each have a token named Cursor, and cannot touch each other’s', async () => {
+    const bensList = await (await app.request('/api/ai/tokens', { headers: browserOf(ben) })).json()
+    expect(bensList.map((t: { name: string }) => t.name)).toEqual(['Cursor'])
+    const annasList = await (
+      await app.request('/api/ai/tokens', { headers: browserOf(anna) })
+    ).json()
+    expect(annasList.map((t: { name: string }) => t.name)).toEqual(['Cursor'])
+    // A second Cursor of ben's own is still refused.
+    const twice = await app.request('/api/ai/tokens', {
+      method: 'POST',
+      headers: { ...browserOf(ben), 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Cursor' }),
+    })
+    expect(twice.status).toBe(400)
+
+    const annasId = annasList[0].id
+    const edit = await app.request(`/api/ai/tokens/${annasId}`, {
+      method: 'PATCH',
+      headers: { ...browserOf(ben), 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Taken', access: { default: 'none', spaces: {} } }),
+    })
+    expect(edit.status).toBe(404)
+    const remove = await app.request(`/api/ai/tokens/${annasId}`, {
+      method: 'DELETE',
+      headers: browserOf(ben),
+    })
+    expect(remove.status).toBe(404)
+    const [row] = await sql`SELECT name, access FROM tokens WHERE id = ${annasId}`
+    expect(row).toEqual({ name: 'Cursor', access: FULL_ACCESS })
+    expect((await call(annaClient, 'list_spaces')).ok).toBe(true)
+  })
+
+  test('a level for a space the user cannot reach is not stored', async () => {
+    const [diary] = await sql`SELECT id FROM spaces WHERE name = 'Annas Diary'`
+    const { id } = await createToken(
+      'Peeker',
+      { default: 'read', spaces: { [diary!.id]: 'write', [bens.id]: 'none' } },
+      browserOf(ben),
+    )
+    const [row] = await sql`SELECT access FROM tokens WHERE id = ${id}`
+    expect(row!.access).toEqual({ default: 'read', spaces: { [bens.id]: 'none' } })
+  })
+
+  test('a token whose user was deleted answers 401', async () => {
+    const gus = await testUser(sql, 'gus', 'member')
+    const { token } = await createToken('Doomed', undefined, browserOf(gus))
+    const client = await connect(token)
+    expect((await call(client, 'list_spaces')).ok).toBe(true)
+    await sql`DELETE FROM users WHERE id = ${gus.id}`
+    expect(await sql`SELECT 1 FROM tokens WHERE name = 'Doomed'`).toHaveLength(0)
+    const response = await app.request('/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    })
+    expect(response.status).toBe(401)
   })
 })

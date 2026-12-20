@@ -1,6 +1,9 @@
 /**
  * AI access: the MCP endpoint, the OAuth routes it advertises, and the
  * settings API for named tokens and connected clients.
+ *
+ * Every AI login belongs to a user. On every call it can do the lower of two
+ * things in each space: what its user can, and what the user set for it.
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -8,7 +11,8 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { ASK_TO_ALLOW, GuardedWiki } from './access.ts'
+import { limitAccess } from '../shared/access.ts'
+import { ASK_TO_ALLOW, ASK_USER_OWNER, GuardedWiki } from './access.ts'
 import type { Env } from './auth.ts'
 import {
   deleteClient,
@@ -21,6 +25,7 @@ import {
 import { NotFoundError } from './pages.ts'
 import { searchPages } from './search.ts'
 import type { Services } from './services.ts'
+import { accessFor } from './spaces.ts'
 import {
   type AiLogin,
   createToken,
@@ -40,16 +45,6 @@ async function authenticate(services: Services, c: Context): Promise<AiLogin | n
   const token = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1]
   if (!token) return null
   return (await verifyAccessToken(services.sql, token)) ?? (await verifyToken(services.sql, token))
-}
-
-/**
- * AI logins have no user yet, so their calls count in the statistics of the
- * first admin, the only user there is. Plan 14 gives every AI login its user
- * and removes this.
- */
-async function firstAdminId(services: Services): Promise<number> {
-  const [row] = await services.sql`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`
-  return Number(row?.id ?? 0)
 }
 
 /** /mcp and the OAuth routes. They check their own credentials. */
@@ -89,15 +84,18 @@ export function mcpRoutes(services: Services): Hono {
 
     // A fresh server per request: nothing lives between requests, so a
     // restart or a second instance never strands a client mid-conversation.
-    // Until plan 14 gives every AI login its user, the first admin owns what an
-    // AI creates and counts its calls in their statistics. Plan 14 removes this.
-    const userId = await firstAdminId(services)
+    // Both read now, so removing the user from a space removes their AIs at once.
+    const userAccess = await accessFor(services.sql, login.user.id)
+    const userId = login.user.id
     const wiki = await GuardedWiki.open(services.pages, {
-      access: login.access,
+      access: limitAccess(userAccess, login.access),
+      userAccess,
+      // The user owns what their AI creates.
       userId,
       // A new space falls under the login's default level, so only Read and write everywhere may.
       canCreateSpaces: login.access.default === 'write',
       ask: ASK_TO_ALLOW,
+      askOwner: ASK_USER_OWNER,
     })
     const server = new McpServer(
       { name: 'athena', version: '2.0.0' },
@@ -108,7 +106,9 @@ export function mcpRoutes(services: Services): Hono {
       sql: services.sql,
       search: (query, limit) => searchPages(services, query, limit, wiki.readable),
       wiki,
-      actor: { name: login.name, kind: 'ai' },
+      // Its name, then its user: two users' Claudes in a shared space stay apart.
+      actor: { name: `${login.name} (${login.user.username})`, kind: 'ai' },
+      // Each user's statistics count their own AIs.
       userId,
     })
     const transport = new WebStandardStreamableHTTPServerTransport({
@@ -127,18 +127,22 @@ export function mcpRoutes(services: Services): Hono {
   return app
 }
 
-/** Managing AI access (named tokens, OAuth clients). Mounted under /api, behind the login. */
+/**
+ * Managing your own AI access (named tokens, OAuth clients). Mounted under
+ * /api, behind the login. Another user's login answers 404, like a missing one.
+ */
 export function aiAccessRoutes(services: Services): Hono<Env> {
   const { sql } = services
   const app = new Hono<Env>()
+  const me = (c: Context<Env>) => c.get('user').id
 
-  app.get('/ai/tokens', async c => c.json(await listTokens(sql)))
+  app.get('/ai/tokens', async c => c.json(await listTokens(sql, me(c))))
 
   // The response is the only time the secret is shown. Without access: full access.
   app.post('/ai/tokens', async c => {
     const body = await readBody(c)
     return c.json(
-      await createToken(sql, typeof body.name === 'string' ? body.name : '', body.access),
+      await createToken(sql, me(c), typeof body.name === 'string' ? body.name : '', body.access),
       201,
     )
   })
@@ -146,24 +150,24 @@ export function aiAccessRoutes(services: Services): Hono<Env> {
   app.patch('/ai/tokens/:id', async c => {
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id)) throw new NotFoundError('No such token.')
-    return c.json(await updateToken(sql, id, await readBody(c)))
+    return c.json(await updateToken(sql, me(c), id, await readBody(c)))
   })
 
   app.delete('/ai/tokens/:id', async c => {
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id)) throw new NotFoundError('No such token.')
-    await deleteToken(sql, id)
+    await deleteToken(sql, me(c), id)
     return c.body(null, 204)
   })
 
-  app.get('/ai/clients', async c => c.json(await listClients(sql)))
+  app.get('/ai/clients', async c => c.json(await listClients(sql, me(c))))
 
   app.patch('/ai/clients/:id', async c =>
-    c.json(await updateClient(sql, c.req.param('id'), await readBody(c))),
+    c.json(await updateClient(sql, me(c), c.req.param('id'), await readBody(c))),
   )
 
   app.delete('/ai/clients/:id', async c => {
-    await deleteClient(sql, c.req.param('id'))
+    await deleteClient(sql, me(c), c.req.param('id'))
     return c.body(null, 204)
   })
 

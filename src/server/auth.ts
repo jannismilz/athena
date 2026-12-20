@@ -228,15 +228,6 @@ export class Auth {
       return c.redirect(`/login?next=${encodeURIComponent(target)}`, 302)
     }
   }
-
-  /** Behind requireLogin. */
-  requireAdmin(): MiddlewareHandler<Env> {
-    return async (c, next) => {
-      if (c.get('user')?.role !== 'admin')
-        return c.json({ error: 'Only an admin can do this.' }, 403)
-      return next()
-    }
-  }
 }
 
 /** Only local paths, so the login cannot be used to send you elsewhere. */

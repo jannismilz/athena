@@ -191,8 +191,10 @@ bearer token:
 }
 ```
 
-Both kinds of login appear under **Settings → AI access**, where you can rename them, change
-what they may do, or lock them out.
+Every user connects their own AIs. Both kinds of login appear under **Settings → AI access** of
+the user who made or approved them, and of nobody else. There you can rename them, change what
+they may do, or lock them out. An AI can never do more than you: if you can only read a space,
+so can your AI. In the history it appears under its name and yours, such as `Claude (jannis)`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/ai-access-dark.png">
@@ -296,8 +298,12 @@ characters; beyond that, split it into subpages.
 
 ### Names and permissions
 
-Each AI login has a name and an access level: one
-for all spaces, and exceptions per space.
+Each AI login belongs to the user who created or approved it. It has a name and an access level:
+one for all spaces, and exceptions per space. On every call it gets the lower of two levels in
+each space: what its user can do there, and what the user set for the AI. *Read and write*
+everywhere therefore means everything you can do, and removing you from a space removes your AIs
+from it at the same moment. The settings and the approval page offer only the spaces you can
+reach.
 
 | Level | The AI can |
 |---|---|
@@ -307,15 +313,23 @@ for all spaces, and exceptions per space.
 
 For example: read everything, write in Work, never see Private. New spaces use
 the level for all spaces, so only an AI with *Read and write* there can create
-spaces. Moving a page needs write access on both sides. Logins from before
-permissions existed keep full access.
+spaces, and a space it creates belongs to its user. Moving a page needs write
+access on both sides. Logins from before permissions existed keep full access.
 
-The history names each change after the login's name at the time, never after
-something the AI typed. A new name applies to the next change; older ones keep
-theirs. Two OAuth clients may share a name, since Claude registers again each
-time you reconnect it; token names are unique. A change to a login's name or
-access applies to its next call. Deleting a token or revoking a client locks it
-out at once.
+The history names each change after the login's name at the time and its user,
+such as `Cursor (anna)`, never after something the AI typed. Two users can both
+have a *Claude* in a shared space and stay apart. A new name applies to the next
+change; older ones keep theirs. Two OAuth clients may share a name, since Claude
+registers again each time you reconnect it; token names are unique per user. A
+change to a login's name or access applies to its next call. Deleting a token,
+revoking a client or deleting its user locks it out at once. An OAuth client
+approved by one user cannot be approved by another, which only matters if
+someone reuses the link of another user's connection.
+
+*Conversations* and *Inbox*, where `save_conversation` and `capture_note` write,
+are looked up among your own spaces: one you own first, then the oldest you are
+in. If you have none, your AI creates one for you, even if someone else already
+has a *Conversations*.
 
 ### Tools
 
@@ -339,7 +353,7 @@ Your assistant gets 17 tools.
 | `append_to_page` | Add under a heading and leave the rest alone |
 | `update_page` | Replace the page. Needs the current `rev` |
 | `move_page` | Move or rename |
-| `delete_page` | Send a page and its subpages to the trash. Only you can empty it |
+| `delete_page` | Send a page and its subpages to the trash, which only people can restore or empty |
 | `restore_page_version` | Bring back an earlier version |
 | `save_conversation` | File a summary in the *Conversations* space, by month |
 | `capture_note` | Drop a note into the *Inbox* space |
@@ -525,8 +539,8 @@ with the dump; if you skip it, the indexer rebuilds it.
   request, in search, the trash and the statistics. A space you are not in gives the same answer
   as one that does not exist, also by an old address or a page id. One you can read but not
   change answers that you can only read it.
-- Being an admin gives no access to spaces. An admin only manages users, and for now AI logins:
-  until each AI login belongs to a user, only an admin can connect an AI or change one.
+- Being an admin gives no access to spaces. An admin only manages users. Every user manages
+  their own AI logins, and nobody else's: another user's login answers as if it did not exist.
 - Four limits remain:
   - A link to an upload works for every logged-in user. Someone removed from a space who kept
     such a link can still open the file.
@@ -540,13 +554,17 @@ with the dump; if you skip it, the indexer rebuilds it.
 
 - OAuth clients register themselves but cannot do anything until you click **Allow**. Athena
   stores token secrets as hashes.
-- What an AI may do belongs to its login, not to the OAuth scope, so a client cannot ask for
-  more than you gave it. Every request reads it again. A stored value that cannot be read
-  counts as no access, never as full access.
+- Every AI login belongs to a user and is bounded by that user on every call: it reaches at
+  most the spaces its user owns or is a member of, at no more than their level. Both are read
+  again on every request, so removing a user from a space, or deleting the user, applies to
+  their AIs' next call.
+- What an AI may do within that belongs to its login, not to the OAuth scope, so a client
+  cannot ask for more than you gave it. A stored value that cannot be read counts as no
+  access, never as full access.
 - A space an AI has no access to does not exist for it: not in lists, search, statistics or
   history, and a page there gives the same answer as a missing page, also by an old address or
-  its id. Its name is never mentioned to it, except *Conversations* and *Inbox*, which the
-  tools name themselves.
+  its id. Its name is never mentioned to it. *Conversations* and *Inbox* are looked up only
+  among its user's spaces, so another user's are neither used nor named.
 - Two limits remain. If a page the AI can read links to a hidden page, the AI sees that link's
   text and address, since they are part of the text it reads. And what an AI has already read,
   it has read. Removing access does not take it back.

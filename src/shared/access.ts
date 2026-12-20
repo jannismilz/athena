@@ -26,6 +26,29 @@ export function levelFor(access: Access, spaceId: number): Level {
   return access.spaces[String(spaceId)] ?? access.default
 }
 
+const RANK: Record<Level, number> = { none: 0, read: 1, write: 2 }
+
+/** The lower of two levels. */
+export function lowerLevel(a: Level, b: Level): Level {
+  return RANK[a] <= RANK[b] ? a : b
+}
+
+/**
+ * What an AI login may do: per space, the lower of its user's level and the
+ * level the user set for the login. `user` lists every space the user can
+ * reach, so a space only the login names is left out, and so is one that ends
+ * at no access. The default is always none: a space the user gains later
+ * counts from the next call, when this is worked out again.
+ */
+export function limitAccess(user: Access, login: Access): Access {
+  const spaces: Record<string, Level> = {}
+  for (const [id, level] of Object.entries(user.spaces)) {
+    const limited = lowerLevel(level, levelFor(login, Number(id)))
+    if (limited !== 'none') spaces[id] = limited
+  }
+  return { default: 'none', spaces }
+}
+
 const EVERYWHERE: Record<Level, string> = {
   none: 'No access anywhere',
   read: 'Read everywhere',

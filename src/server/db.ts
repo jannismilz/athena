@@ -146,21 +146,27 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
         PRIMARY KEY (page_id, chunk_index)
       );
 
+      -- An AI login belongs to the user who made it and never does more than they can.
       CREATE TABLE tokens (
         id           serial PRIMARY KEY,
-        name         text        NOT NULL UNIQUE,
+        user_id      integer     NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name         text        NOT NULL,
         hash         text        NOT NULL UNIQUE,
         created_at   timestamptz NOT NULL DEFAULT now(),
-        last_used_at timestamptz
+        last_used_at timestamptz,
+        UNIQUE (user_id, name)
       );
 
       CREATE TABLE oauth_clients (
         id          text PRIMARY KEY,
+        -- NULL until a user approves the client: anyone can register one.
+        user_id     integer     REFERENCES users (id) ON DELETE CASCADE,
         name        text        NOT NULL,
         metadata    jsonb       NOT NULL,
         approved_at timestamptz,
         created_at  timestamptz NOT NULL DEFAULT now()
       );
+      CREATE INDEX oauth_clients_user_idx ON oauth_clients (user_id);
 
       CREATE TABLE oauth_tokens (
         hash       text PRIMARY KEY,

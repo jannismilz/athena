@@ -20,8 +20,10 @@ import { indexStatus, type SearchResult } from './search.ts'
 import { appendToSection, headingTree } from './sections.ts'
 import { slugify } from './slug.ts'
 
-export const INSTRUCTIONS = `Athena is a personal wiki you can read and write. Its owner reads what you
-write, and every change you make is kept in the page history under your name.
+export const INSTRUCTIONS = `Athena is a wiki you can read and write for your user. You reach what they
+can reach, or less if they limited you. They and the people they share spaces
+with read what you write, and every change you make is kept in the page history
+under your name.
 
 Structure: spaces (such as "work") contain pages, and pages contain subpages. A
 page's path is the space slug followed by the page slugs, such as
@@ -46,9 +48,9 @@ Writing:
   - create_page needs a parent: a space slug or a page path. The path comes
     from the title, and titles may contain any characters.
   - save_conversation files a summary of this conversation. capture_note drops
-    an unsorted note into the Inbox for the owner to file later.
-  - delete_page moves a page and its subpages to the trash. Only the owner can
-    restore it from there.
+    an unsorted note into the Inbox for your user to file later.
+  - delete_page moves a page and its subpages to the trash. Someone with write
+    access to the space can restore it in the app; you cannot.
   - A code block in the language mermaid (\`\`\`mermaid) is shown as a diagram:
     flowcharts, sequence diagrams, Gantt charts and the other Mermaid types.
   - [TOC] on a line of its own shows a table of contents that updates itself.
@@ -58,23 +60,24 @@ Write plain Markdown. Do not add signatures or provenance notes: the history
 records who changed what and when.`
 
 /**
- * The instructions, with a section on what this login may do when the owner
- * limited it. Spaces it cannot read are never named.
+ * The instructions, with a section on what this login may do when it cannot
+ * do everything: because its user limited it, or because the user can only
+ * read some spaces. Spaces it cannot read are never named.
  */
 export function instructionsFor(wiki: GuardedWiki): string {
   const writable = wiki.spacesBy('write')
   const readOnly = wiki.spacesBy('read')
   if (!readOnly.length && wiki.canCreateSpaces) return INSTRUCTIONS
   const names = (spaces: Array<{ name: string }>) => spaces.map(s => `"${s.name}"`).join(', ')
-  const lines = ['Your access is limited by the owner:']
+  const lines = ['Your access is limited:']
   if (writable.length) lines.push(`  - You can read and write in: ${names(writable)}.`)
   if (readOnly.length) lines.push(`  - You can only read: ${names(readOnly)}.`)
   if (!wiki.canWriteSomewhere)
     lines.push('  - You cannot change anything; the writing tools are off.')
   else if (!wiki.canCreateSpaces) lines.push('  - You cannot create spaces.')
   lines.push(
-    'If a task needs more, tell the owner: they can change it in Athena under',
-    'Settings → AI access.',
+    'If a task needs more, tell your user: they can change what you may do in',
+    'Athena under Settings → AI access.',
   )
   return `${INSTRUCTIONS}\n\n${lines.join('\n')}`
 }
@@ -574,8 +577,8 @@ export function registerTools(
     {
       title: 'Delete a page',
       description:
-        'Move a page and its subpages to the trash. Only the owner can restore it or empty the ' +
-        'trash; you cannot undo this yourself.',
+        'Move a page and its subpages to the trash. Someone with write access to the space can ' +
+        'restore it in the app; you cannot undo this yourself.',
       inputSchema: { path: pathArg },
       annotations: OVERWRITE,
     },
@@ -586,7 +589,7 @@ export function registerTools(
       return {
         path: page.path,
         trashedPages: count,
-        note: 'In the trash. The owner can restore it from the trash in the app.',
+        note: 'In the trash. Someone with write access to the space can restore it in the app.',
       }
     },
   )
@@ -645,7 +648,7 @@ export function registerTools(
     {
       title: 'Capture a note',
       description:
-        'Drop a note into the Inbox space for the owner to file later. Use it when the right ' +
+        'Drop a note into the Inbox space for your user to file later. Use it when the right ' +
         'place for something is not clear yet.',
       inputSchema: {
         title: z.string().min(1).describe('Short title'),

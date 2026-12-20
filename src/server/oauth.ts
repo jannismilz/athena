@@ -9,7 +9,8 @@
  * easier to keep correct than to patch around.
  *
  * A client gets nothing until you approve it: /authorize needs your password
- * session and a click on Allow.
+ * session and a click on Allow. Once approved it belongs to you, can never do
+ * more than you can, and no other user can approve it.
  */
 
 import { createHash, createHmac, randomUUID } from 'node:crypto'
@@ -20,13 +21,14 @@ import { cors } from 'hono/cors'
 import type postgres from 'postgres'
 import { z } from 'zod'
 import { type Access, FULL_ACCESS, LEVEL_LABELS, LEVELS } from '../shared/access.ts'
-import { checkAccess, cleanAiName, readAccess } from './access.ts'
+import { checkAccess, cleanAiName, readAccess, userWiki } from './access.ts'
 import { SESSION_COOKIE, secretsEqual } from './auth.ts'
 import type { Sql } from './db.ts'
 import { escapeHtml, htmlResponse, renderPage } from './html.ts'
 import { InvalidError, NotFoundError, type Space } from './pages.ts'
 import type { Services } from './services.ts'
-import { type AiLogin, hashSecret, randomSecret, touch } from './tokens.ts'
+import { accessFor } from './spaces.ts'
+import { type AiLogin, hashSecret, loginUser, randomSecret, touch } from './tokens.ts'
 
 /**
  * The one scope. What a client may do is set per login on the approval page and
@@ -41,10 +43,10 @@ const CODE_TTL_MS = 5 * 60_000
 /** How long the Allow button works after the page was shown. */
 const CONSENT_TTL_MS = 10 * 60_000
 /**
- * An approved client reaches every space its access names, whoever owns it, so
- * only an admin approves one until plan 14 gives each client its user.
+ * Each connection registers its own client, so this happens only when someone
+ * reuses the link of another user's connection.
  */
-const ADMIN_ONLY = 'Only an admin can connect an AI for now.'
+const OTHER_USERS_CLIENT = 'This connection belongs to another user. Start it again from the AI.'
 /**
  * Anyone can register a client, so unapproved ones are capped and expire.
  * Approved clients are never evicted.
@@ -208,6 +210,8 @@ function withParams(target: string, params: Record<string, string | undefined>):
 
 type ClientRow = {
   id: string
+  /** The user who approved it; null until then. */
+  user_id: number | null
   name: string
   metadata: ClientMetadata
   access: unknown
@@ -215,10 +219,15 @@ type ClientRow = {
 }
 
 async function getClient(sql: Sql, id: string): Promise<ClientRow | null> {
-  const [row] =
-    await sql`SELECT id, name, metadata, access, approved_at FROM oauth_clients WHERE id = ${id}`
+  const [row] = await sql`
+    SELECT id, user_id, name, metadata, access, approved_at FROM oauth_clients WHERE id = ${id}
+  `
   return (row as ClientRow | undefined) ?? null
 }
+
+/** Another user approved this client already. */
+const someoneElses = (client: ClientRow, userId: number) =>
+  client.user_id !== null && client.user_id !== userId
 
 /**
  * Client authentication at /token and /revoke: public clients name
@@ -399,13 +408,13 @@ function consentPage(
 
 /**
  * The name and access from the approval form. A missing or unknown level is an
- * error, never full access.
+ * error, never full access. `spaces` and `user` are what the approving user can reach.
  */
-async function readConsentForm(
-  sql: Sql,
+function readConsentForm(
   form: Record<string, unknown>,
   spaces: Space[],
-): Promise<{ entered: ConsentForm; valid: AiLogin | null }> {
+  user: Access,
+): { entered: ConsentForm; valid: Pick<AiLogin, 'name' | 'access'> | null } {
   const name = typeof form.name === 'string' ? form.name : ''
   const isLevel = (value: unknown): value is Access['default'] =>
     typeof value === 'string' && (LEVELS as readonly string[]).includes(value)
@@ -424,20 +433,30 @@ async function readConsentForm(
   try {
     const cleanName = cleanAiName(name)
     if (error) throw new InvalidError(error)
-    return { entered, valid: { name: cleanName, access: await checkAccess(sql, entered.access) } }
+    return { entered, valid: { name: cleanName, access: checkAccess(entered.access, user) } }
   } catch (caught) {
     if (!(caught instanceof InvalidError)) throw caught
     return { entered: { ...entered, error: caught.message }, valid: null }
   }
 }
 
-/** Whether another approved client or a token already writes under this name. */
-async function nameInUse(sql: Sql, name: string, clientId: string): Promise<boolean> {
+/**
+ * Whether another of the user's approved clients or tokens already writes
+ * under this name. Other users' logins do not count: the history adds whose
+ * AI it is.
+ */
+async function nameInUse(
+  sql: Sql,
+  userId: number,
+  name: string,
+  clientId: string,
+): Promise<boolean> {
   const [row] = await sql`
     SELECT 1 FROM oauth_clients
-    WHERE approved_at IS NOT NULL AND id <> ${clientId} AND lower(name) = lower(${name})
+    WHERE user_id = ${userId} AND approved_at IS NOT NULL AND id <> ${clientId}
+      AND lower(name) = lower(${name})
     UNION ALL
-    SELECT 1 FROM tokens WHERE lower(name) = lower(${name})
+    SELECT 1 FROM tokens WHERE user_id = ${userId} AND lower(name) = lower(${name})
     LIMIT 1
   `
   return Boolean(row)
@@ -591,7 +610,7 @@ export function oauthRoutes(services: Services): Hono {
       const back = c.req.path + new URL(c.req.url).search
       return c.redirect(`/login?next=${encodeURIComponent(back)}`, 302)
     }
-    if (user.role !== 'admin') return errorPage(ADMIN_ONLY, 403)
+    if (someoneElses(client, user.id)) return errorPage(OTHER_USERS_CLIENT, 403)
 
     const fail = (error: string, description: string) =>
       c.redirect(
@@ -627,13 +646,15 @@ export function oauthRoutes(services: Services): Hono {
       name: client.name,
       access: client.approved_at ? readAccess(client.access) : FULL_ACCESS,
     }
+    // Only the spaces you can reach: an AI can never do more than you.
+    const wiki = await userWiki(sql, pages, user.id)
     return consentPage(
       client,
       grant,
       signGrant(grant, getCookie(c, SESSION_COOKIE)!),
-      await pages.listSpaces(),
+      await wiki.listSpaces(),
       form,
-      await nameInUse(sql, form.name, client.id),
+      await nameInUse(sql, user.id, form.name, client.id),
     )
   })
 
@@ -648,7 +669,6 @@ export function oauthRoutes(services: Services): Hono {
     }
     const user = await auth.user(c)
     if (!user) return errorPage('Your login expired. Connect again from the AI.', 401)
-    if (user.role !== 'admin') return errorPage(ADMIN_ONLY, 403)
     const form = await c.req.parseBody()
     const signed = String(form.grant ?? '')
     const grant = verifyGrant(signed, getCookie(c, SESSION_COOKIE)!)
@@ -657,13 +677,14 @@ export function oauthRoutes(services: Services): Hono {
     if (!client || !redirectRegistered(grant.redirectUri, client.metadata.redirect_uris)) {
       return errorPage('This AI client is no longer registered. Connect again from the AI.')
     }
+    if (someoneElses(client, user.id)) return errorPage(OTHER_USERS_CLIENT, 403)
 
     // 303, so the browser follows with a GET instead of repeating the POST.
     if (form.decision !== 'allow') {
       return c.redirect(
         withParams(grant.redirectUri, {
           error: 'access_denied',
-          error_description: 'The owner declined.',
+          error_description: 'The user declined.',
           state: grant.state,
           iss: issuer,
         }),
@@ -671,8 +692,9 @@ export function oauthRoutes(services: Services): Hono {
       )
     }
     // The name and access come from your own form, so they need no signature.
-    const spaces = await pages.listSpaces()
-    const { entered, valid } = await readConsentForm(sql, form, spaces)
+    const wiki = await userWiki(sql, pages, user.id)
+    const spaces = await wiki.listSpaces()
+    const { entered, valid } = readConsentForm(form, spaces, wiki.access)
     if (!valid) {
       return consentPage(
         client,
@@ -680,24 +702,29 @@ export function oauthRoutes(services: Services): Hono {
         signed,
         spaces,
         entered,
-        await nameInUse(sql, entered.name, client.id),
+        await nameInUse(sql, user.id, entered.name, client.id),
       )
     }
     const code = randomSecret()
-    await sql.begin(async tx => {
-      await tx`
+    const approved = await sql.begin(async tx => {
+      // The client becomes yours, unless another user approved it in the meantime.
+      const [row] = await tx`
         UPDATE oauth_clients
-        SET name = ${valid.name}, access = ${tx.json(valid.access)},
+        SET user_id = ${user.id}, name = ${valid.name}, access = ${tx.json(valid.access)},
             approved_at = coalesce(approved_at, now())
-        WHERE id = ${client.id}
+        WHERE id = ${client.id} AND (user_id IS NULL OR user_id = ${user.id})
+        RETURNING id
       `
+      if (!row) return false
       await tx`
         INSERT INTO oauth_tokens (hash, kind, client_id, data, expires_at)
         VALUES (${hashSecret(code)}, 'code', ${client.id},
                 ${tx.json({ redirectUri: grant.redirectUri, codeChallenge: grant.codeChallenge, resource: grant.resource })},
                 ${new Date(Date.now() + CODE_TTL_MS)})
       `
+      return true
     })
+    if (!approved) return errorPage(OTHER_USERS_CLIENT, 403)
     return c.redirect(withParams(grant.redirectUri, { code, state: grant.state, iss: issuer }), 303)
   })
 
@@ -785,23 +812,29 @@ export function oauthRoutes(services: Services): Hono {
 
 // ── Used by /mcp and the settings ─────────────────────────────────────────
 
-/** The author name and access for a valid access token, else null. */
+/**
+ * The author name, access and user for a valid access token, else null. The
+ * inner join with users also keeps out a client nobody approved.
+ */
 export async function verifyAccessToken(sql: Sql, token: string): Promise<AiLogin | null> {
   const [row] = await sql`
-    SELECT c.id, c.name, c.access, c.last_used_at
-    FROM oauth_tokens t JOIN oauth_clients c ON c.id = t.client_id
+    SELECT c.id, c.name, c.access, c.last_used_at, c.user_id, u.username, u.role
+    FROM oauth_tokens t
+    JOIN oauth_clients c ON c.id = t.client_id
+    JOIN users u ON u.id = c.user_id
     WHERE t.hash = ${hashSecret(token)} AND t.kind = 'access' AND t.expires_at > now()
       AND c.approved_at IS NOT NULL
   `
   if (!row) return null
   await touch(sql, 'oauth_clients', row.id, row.last_used_at)
-  return { name: String(row.name), access: readAccess(row.access) }
+  return { name: String(row.name), access: readAccess(row.access), user: loginUser(row) }
 }
 
-export async function listClients(sql: Sql): Promise<ConnectedClient[]> {
+/** The clients the user approved. */
+export async function listClients(sql: Sql, userId: number): Promise<ConnectedClient[]> {
   const rows = await sql`
     SELECT id, name, metadata, access, approved_at, last_used_at FROM oauth_clients
-    WHERE approved_at IS NOT NULL ORDER BY approved_at
+    WHERE user_id = ${userId} AND approved_at IS NOT NULL ORDER BY approved_at
   `
   return rows.map(toConnectedClient)
 }
@@ -816,29 +849,38 @@ const toConnectedClient = (row: Record<string, unknown>): ConnectedClient => ({
 })
 
 /**
- * Rename an approved client or change its access; it applies to its next call.
- * Two clients may share a name: Claude registers again on every reconnect.
+ * Rename a client the user approved or change its access; it applies to its
+ * next call. Two clients may share a name: Claude registers again on every
+ * reconnect. Another user's client is not found.
  */
 export async function updateClient(
   sql: Sql,
+  userId: number,
   id: string,
   change: { name?: unknown; access?: unknown },
 ): Promise<ConnectedClient> {
   const name = change.name === undefined ? undefined : cleanAiName(String(change.name))
-  const access = change.access === undefined ? undefined : await checkAccess(sql, change.access)
+  const access =
+    change.access === undefined
+      ? undefined
+      : checkAccess(change.access, await accessFor(sql, userId))
   const [row] = await sql`
     UPDATE oauth_clients
     SET name = coalesce(${name ?? null}, name),
         access = coalesce(${access ? sql.json(access) : null}::jsonb, access)
-    WHERE id = ${id} AND approved_at IS NOT NULL
+    WHERE id = ${id} AND user_id = ${userId} AND approved_at IS NOT NULL
     RETURNING id, name, metadata, access, approved_at, last_used_at
   `
   if (!row) throw new NotFoundError(`No AI client with id ${id}.`)
   return toConnectedClient(row)
 }
 
-/** Disconnect a client. Its tokens go with it; to come back it must register and be approved again. */
-export async function deleteClient(sql: Sql, id: string): Promise<void> {
-  const deleted = await sql`DELETE FROM oauth_clients WHERE id = ${id} RETURNING id`
+/**
+ * Disconnect a client the user approved. Its tokens go with it; to come back
+ * it must register and be approved again. Another user's client is not found.
+ */
+export async function deleteClient(sql: Sql, userId: number, id: string): Promise<void> {
+  const deleted =
+    await sql`DELETE FROM oauth_clients WHERE id = ${id} AND user_id = ${userId} RETURNING id`
   if (!deleted.length) throw new NotFoundError(`No AI client with id ${id}.`)
 }
