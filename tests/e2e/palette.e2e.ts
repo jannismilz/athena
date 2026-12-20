@@ -74,7 +74,14 @@ test('New space with a name creates the space and opens it', async ({ page }) =>
 test('the page menu lists the same page commands as the palette', async ({ page }) => {
   await openNewPage(page, 'Menu list')
   await page.getByRole('button', { name: 'Page actions' }).click()
-  const menu = ['History', 'Export PDF', 'Copy as Markdown', 'Move…', 'Move to trash']
+  const menu = [
+    'History',
+    'Export PDF',
+    'Export Markdown',
+    'Copy as Markdown',
+    'Move…',
+    'Move to trash',
+  ]
   await expect(page.getByRole('menuitem')).toHaveText(menu)
   await page.keyboard.press('Escape')
 

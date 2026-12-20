@@ -217,11 +217,11 @@ The details, for when you run Athena for real.
   text. Addresses follow the tree: `/p/work/servers/dns`.
 - **Command palette.** ⌘K (Ctrl+K) finds pages by title and by text, and runs
   commands: create a page or a space, go to a space, the trash, statistics or
-  settings, act on the open page (history, PDF, copy as Markdown, move, trash),
-  rename or delete the space, switch the theme, log out. Start with `>` for
-  commands only. A name nothing has yet is offered as *Create page "…"* and
-  *Create space "…"* once the search has finished. The page menu lists the same
-  page commands.
+  settings, act on the open page (history, PDF and Markdown export, copy as
+  Markdown, move, trash), rename or delete the space, switch the theme, log
+  out. Start with `>` for commands only. A name nothing has yet is offered as
+  *Create page "…"* and *Create space "…"* once the search has finished. The
+  page menu lists the same page commands.
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/palette-dark.png">
@@ -260,6 +260,9 @@ The details, for when you run Athena for real.
   can empty it. AIs with write access can delete, but not for good.
 - **PDF.** Export from the page menu. The print view is always light, even in
   dark mode.
+- **Markdown.** *Export Markdown* in the page menu downloads the page as a file
+  named after its address (`dns.md`), with the title as the first heading.
+  Images and links to pages point back to the wiki, for someone logged in.
 - **Statistics** show what is in the wiki, which AI did what, searches that
   found nothing, the state of the search index, and how much space uploads use.
   The AI calls, searches and failures cover the last 7, 30 or 90 days, the last

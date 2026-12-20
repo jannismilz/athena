@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { type Download, expect, test } from '@playwright/test'
 import { api, login, openNewPage } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
@@ -112,4 +113,41 @@ test('the print view renders in the light theme and opens the print dialog', asy
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { printed: boolean }).printed))
     .toBe(true)
+})
+
+test('Export Markdown downloads the page as on screen, from the menu and the palette', async ({
+  page,
+}) => {
+  const target = await openNewPage(page, `Export target ${Date.now()}`)
+  const created = await openNewPage(
+    page,
+    'Export test',
+    `## Steps\n\n- One\n- Two\n\nSee [the target](/p/${target.path}).\n`,
+  )
+  const slug = created.path.split('/').at(-1)
+  const origin = new URL(page.url()).origin
+
+  await page.locator('.tiptap').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' Unsaved')
+  await expect(page.locator('.status')).not.toHaveText('Saved')
+
+  const read = async (download: Download) => {
+    expect(download.suggestedFilename()).toBe(`${slug}.md`)
+    return readFile((await download.path())!, 'utf8')
+  }
+
+  await page.getByRole('button', { name: 'Page actions' }).click()
+  const fromMenu = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'Export Markdown' }).click()
+  const text = await read(await fromMenu)
+  expect(text).toBe(
+    `# Export test\n\n## Steps\n\n- One\n- Two\n\nSee [the target](${origin}/p/${target.path}). Unsaved\n`,
+  )
+
+  await page.keyboard.press('Control+k')
+  await page.keyboard.type('>export markdown')
+  const fromPalette = page.waitForEvent('download')
+  await page.keyboard.press('Enter')
+  expect(await read(await fromPalette)).toBe(text)
 })

@@ -5,6 +5,7 @@ import { parse, serialize } from '../shared/markdown.ts'
 import { api, errorText, type Page, type PageSummary } from './api.ts'
 import { type Command, usePageCommands } from './commands.ts'
 import { PageEditor, usePageEditor } from './Editor.tsx'
+import { downloadText, markdownFile } from './export.ts'
 import { MoveDialog } from './MoveDialog.tsx'
 import { Outline } from './Outline.tsx'
 import { Link, navigate, pageHref } from './router.tsx'
@@ -192,6 +193,21 @@ export function PageView({ page: initial }: { page: Page }) {
       title: 'Export PDF',
       keywords: 'pdf print',
       run: () => openView('print'),
+    },
+    {
+      id: 'export-markdown',
+      group: 'This page',
+      title: 'Export Markdown',
+      keywords: 'md download file save',
+      // From the screen, not the server: the title and text being typed are in the file.
+      run: () => {
+        const file = markdownFile(
+          { title, slug: saver.page.slug },
+          editor.getJSON(),
+          location.origin,
+        )
+        downloadText(file.name, file.text)
+      },
     },
     {
       id: 'copy-markdown',
