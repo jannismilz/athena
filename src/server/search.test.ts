@@ -14,6 +14,7 @@ const CLAUDE: Actor = { name: 'Claude', kind: 'ai' }
 
 const sql = await testDatabase()
 const pages = new PageService(sql, { normalize: s => s })
+const owner = await testUser(sql)
 const fake = startFakeEmbeddings()
 const services = {
   config: loadConfig({
@@ -39,7 +40,7 @@ let kubernetes: number
 afterAll(() => fake.stop())
 beforeAll(async () => {
   await syncModel(sql, embeddings.model)
-  space = await pages.createSpace('Home')
+  space = await pages.createSpace('Home', owner.id)
   const parent = await pages.createPage({ spaceId: space.id, title: 'Places' }, CLAUDE)
   garage = (
     await pages.createPage(
@@ -162,7 +163,7 @@ describe('searchPages', () => {
 })
 
 test('GET /search answers hits and records the search', async () => {
-  const user = await testUser(sql)
+  const user = owner
   const app = new Hono<Env>()
   app.use(async (c, next) => {
     c.set('user', user)
@@ -214,8 +215,8 @@ describe('the space filter', () => {
   let shownIds: number[]
 
   beforeAll(async () => {
-    shown = await pages.createSpace('Shown')
-    hidden = await pages.createSpace('Hidden')
+    shown = await pages.createSpace('Shown', owner.id)
+    hidden = await pages.createSpace('Hidden', owner.id)
     // The hidden pages match better: the word in the title and three times in the text.
     for (let i = 0; i < 6; i++) {
       await pages.createPage(

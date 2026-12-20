@@ -100,12 +100,17 @@ function Panels({ data }: { data: Data }) {
           value={n(calls)}
           hint={`${n(data.readCalls)} reads · ${n(data.writeCalls)} writes`}
         />
-        <Tile label="Files" value={bytes(totals.fileBytes)} hint={`${n(totals.files)} uploads`} />
-        <Tile
-          label="Database"
-          value={bytes(totals.databaseBytes)}
-          hint="everything, files included"
-        />
+        {/* Sizes of the whole install, which the server sends to admins only. */}
+        {totals.fileBytes !== null && totals.files !== null && (
+          <Tile label="Files" value={bytes(totals.fileBytes)} hint={`${n(totals.files)} uploads`} />
+        )}
+        {totals.databaseBytes !== null && (
+          <Tile
+            label="Database"
+            value={bytes(totals.databaseBytes)}
+            hint="everything, files included"
+          />
+        )}
         <Tile
           label="Search index"
           value={index.pendingPages ? `${n(index.pendingPages)} waiting` : 'Current'}

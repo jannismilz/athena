@@ -1,10 +1,11 @@
 /**
- * AI permissions: reading and checking a login's access, and the one view of
- * the wiki the MCP tools get.
+ * Permissions: reading and checking an AI login's access, and GuardedWiki, the
+ * one view of the wiki that both the browser API and the MCP tools get.
  *
- * Permissions belong to the login (a named token or an approved OAuth client),
- * not to the OAuth scope, and are read from the database on every request, so
- * a change in the settings applies to the next call.
+ * A person's access comes from the spaces they own and are a member of
+ * (spaces.ts). An AI's belongs to the login (a named token or an approved OAuth
+ * client), not to the OAuth scope. Both are read from the database on every
+ * request, so a change applies to the next call.
  */
 
 import { z } from 'zod'
@@ -20,9 +21,12 @@ import {
   type PageSummary,
   type Resolved,
   type Space,
+  type TrashItem,
+  type Version,
   type VersionSummary,
 } from './pages.ts'
 import { slugify } from './slug.ts'
+import { accessFor } from './spaces.ts'
 
 const levelSchema = z.enum(LEVELS as [Level, ...Level[]])
 
@@ -68,42 +72,69 @@ export function cleanAiName(name: string): string {
 
 // ── The guarded wiki ──────────────────────────────────────────────────────
 
-/** The AI may not do this, in a space it can see. The message is for the AI. */
+/** The login may not do this, in a space it can see. The message is for whoever called. */
 export class AccessError extends Error {}
 
-const ASK_TO_ALLOW = 'The owner can allow it in Athena under Settings → AI access.'
+/** What an AI is told to do when a write is refused. */
+export const ASK_TO_ALLOW = 'The owner can allow it in Athena under Settings → AI access.'
+
+/** What a person is told to do when a write is refused. */
+export const ASK_OWNER = "Ask the space's owner for write access."
+
+/** What differs between a person and an AI login. */
+export type Who = {
+  access: Access
+  /** Owns the spaces this login creates. */
+  userId: number
+  canCreateSpaces: boolean
+  /** Ends the message when a write is refused, such as "Ask the space's owner for write access." */
+  ask: string
+}
+
+/** A page by id; only `id` is read, the rest is loaded again. */
+type PageRef = Pick<Page, 'id'>
 
 /**
- * The page service as one AI login may use it. The MCP tools get only this, so
- * no tool can skip a check. What the login cannot read does not exist here.
+ * The page service as one login may use it: a person in the browser, or an AI
+ * through the MCP tools. Neither gets anything else, so no route or tool can
+ * skip a check. What the login cannot read does not exist here.
  *
  * Every write loads the page again and checks the space it is in now, not the
  * one the caller saw. A page moved in the moment between the check and the
- * write is an accepted risk: the change still carries the AI's name.
+ * write is an accepted risk: the change still carries the author's name.
  */
 export class GuardedWiki {
   /** Ids of the spaces the login can read, for filters in SQL. */
   readonly readable: number[]
   readonly canWriteSomewhere: boolean
   readonly canCreateSpaces: boolean
+  /** The login's access, with the spaces it creates during this request. */
+  readonly access: Access
 
   private constructor(
     private readonly pages: PageService,
-    readonly access: Access,
+    private readonly who: Who,
     private spaces: Space[],
   ) {
+    this.access = { default: who.access.default, spaces: { ...who.access.spaces } }
     this.readable = spaces.filter(s => this.level(s.id) !== 'none').map(s => s.id)
-    this.canCreateSpaces = access.default === 'write'
+    this.canCreateSpaces = who.canCreateSpaces
     // A login that may create spaces can always write into the one it creates.
-    this.canWriteSomewhere = this.canCreateSpaces || spaces.some(s => this.level(s.id) === 'write')
+    this.canWriteSomewhere = this.canCreateSpaces || this.writable.length > 0
   }
 
   /** Loads the spaces once; a login's view is fixed for one request. */
-  static async open(pages: PageService, access: Access): Promise<GuardedWiki> {
-    return new GuardedWiki(pages, access, await pages.listSpaces())
+  static async open(pages: PageService, who: Who): Promise<GuardedWiki> {
+    return new GuardedWiki(pages, who, await pages.listSpaces())
   }
 
-  private level(spaceId: number): Level {
+  /** Ids of the spaces that exist and the login can write. */
+  get writable(): number[] {
+    return this.spaces.filter(s => this.level(s.id) === 'write').map(s => s.id)
+  }
+
+  /** The login's level in a space. */
+  level(spaceId: number): Level {
     return levelFor(this.access, spaceId)
   }
 
@@ -122,7 +153,19 @@ export class GuardedWiki {
     return this.spaces.filter(s => this.canRead(s.id))
   }
 
-  async listPages(): Promise<PageSummary[]> {
+  /** A space the login can read. Hidden and missing spaces give the same answer. */
+  async getSpace(id: number): Promise<Space> {
+    const space = this.spaces.find(s => s.id === id)
+    if (!space || !this.canRead(id)) throw new NotFoundError(`No space with id ${id}.`)
+    return space
+  }
+
+  /** Live pages in tree order, of every readable space or of one. */
+  async listPages(spaceId?: number): Promise<PageSummary[]> {
+    if (spaceId !== undefined) {
+      if (!this.readable.includes(spaceId)) throw new NotFoundError(`No space with id ${spaceId}.`)
+      return this.pages.listPages(spaceId)
+    }
     return (await this.pages.listPages()).filter(p => this.canRead(p.spaceId))
   }
 
@@ -138,19 +181,38 @@ export class GuardedWiki {
     return this.canRead(spaceId) ? found : null
   }
 
-  async listVersions(page: Page): Promise<VersionSummary[]> {
+  async getPage(id: number): Promise<Page> {
+    return this.readablePage(id)
+  }
+
+  async listVersions(page: PageRef): Promise<VersionSummary[]> {
     const current = await this.readablePage(page.id)
     return this.pages.listVersions(current.id)
+  }
+
+  /** A version of a page the login can read, also while the page is in the trash. */
+  async getVersion(id: number): Promise<Version> {
+    const missing = () => new NotFoundError(`No version with id ${id}.`)
+    const version = await this.pages.getVersion(id)
+    const page = await this.pages.getPage(version.pageId, { trashed: true }).catch(() => null)
+    if (!page || !this.canRead(page.spaceId)) throw missing()
+    return version
+  }
+
+  /** What is in the trash of the spaces the login can read. */
+  async listTrash(): Promise<TrashItem[]> {
+    return this.pages.listTrash(this.readable)
   }
 
   // ── Writing ─────────────────────────────────────────────────────────────
 
   async createSpace(name: string): Promise<Space> {
     if (!this.canCreateSpaces) {
-      throw new AccessError(`You cannot create spaces. ${ASK_TO_ALLOW}`)
+      throw new AccessError(`You cannot create spaces. ${this.who.ask}`)
     }
-    const space = await this.pages.createSpace(name)
+    const space = await this.pages.createSpace(name, this.who.userId)
     this.spaces = [...this.spaces, space]
+    this.access.spaces[String(space.id)] = 'write'
     this.readable.push(space.id)
     return space
   }
@@ -168,15 +230,21 @@ export class GuardedWiki {
       if (level === 'write') return found.space
       throw new AccessError(
         level === 'read'
-          ? `You can read "${found.space.name}", but not change it. ${ASK_TO_ALLOW}`
-          : `You cannot write to "${found.space.name}". ${ASK_TO_ALLOW}`,
+          ? `You can read "${found.space.name}", but not change it. ${this.who.ask}`
+          : `You cannot write to "${found.space.name}". ${this.who.ask}`,
       )
     }
     return this.createSpace(name)
   }
 
   async createPage(
-    input: { spaceId?: number; parentId?: number | null; title: string; markdown?: string },
+    input: {
+      spaceId?: number
+      parentId?: number | null
+      title: string
+      markdown?: string
+      position?: number
+    },
     actor: Actor,
   ): Promise<Page> {
     if (input.parentId != null) {
@@ -192,7 +260,7 @@ export class GuardedWiki {
   }
 
   async savePage(
-    page: Page,
+    page: PageRef,
     change: { title?: string; markdown?: string; baseRev: number; updateSlug?: boolean },
     actor: Actor,
   ): Promise<Page> {
@@ -201,27 +269,48 @@ export class GuardedWiki {
   }
 
   /** Needs write access where the page is and where it goes. */
-  async movePage(page: Page, target: { spaceId?: number; parentId: number | null }): Promise<Page> {
+  async movePage(
+    page: PageRef,
+    target: { spaceId?: number; parentId: number | null; position?: number },
+  ): Promise<Page> {
     const current = await this.writablePage(page.id)
+    const { position } = target
     if (target.parentId !== null) {
       const parent = await this.readablePage(target.parentId)
       await this.requireWrite(parent.spaceId)
-      return this.pages.movePage(current.id, { parentId: parent.id })
+      return this.pages.movePage(current.id, { parentId: parent.id, position })
     }
     const spaceId = target.spaceId ?? current.spaceId
     await this.requireWrite(spaceId)
-    return this.pages.movePage(current.id, { spaceId, parentId: null })
+    return this.pages.movePage(current.id, { spaceId, parentId: null, position })
   }
 
-  /** Deleting is part of writing. Only the owner can empty the trash. */
-  async trashPage(page: Page): Promise<number> {
+  /** Deleting is part of writing. */
+  async trashPage(page: PageRef): Promise<number> {
     const current = await this.writablePage(page.id)
     return this.pages.trashPage(current.id)
   }
 
-  async restoreVersion(page: Page, versionId: number, actor: Actor): Promise<Page> {
+  async restoreVersion(page: PageRef, versionId: number, actor: Actor): Promise<Page> {
     const current = await this.writablePage(page.id)
     return this.pages.restoreVersion(current.id, versionId, actor)
+  }
+
+  /** Brings a page back from the trash, in a space the login can write. */
+  async restorePage(id: number): Promise<Page> {
+    await this.writableTrashed(id)
+    return this.pages.restorePage(id)
+  }
+
+  /** Deletes a page from the trash for good, in a space the login can write. */
+  async purgePage(id: number): Promise<void> {
+    await this.writableTrashed(id)
+    await this.pages.purgePage(id)
+  }
+
+  /** Empties the trash of the spaces the login can write, and of no other. */
+  async emptyTrash(): Promise<number> {
+    return this.pages.emptyTrash(this.writable)
   }
 
   // ── Checks ──────────────────────────────────────────────────────────────
@@ -239,11 +328,34 @@ export class GuardedWiki {
     return page
   }
 
+  /**
+   * A page in the trash, or one that went with it, in a space the login can
+   * write. Hidden and missing pages give the page service's own answer.
+   */
+  private async writableTrashed(id: number): Promise<void> {
+    const page = await this.pages.getPage(id, { trashed: true }).catch(() => null)
+    if (!page || !this.canRead(page.spaceId)) {
+      throw new NotFoundError(`No page with id ${id} in the trash.`)
+    }
+    await this.requireWrite(page.spaceId)
+  }
+
   private async requireWrite(spaceId: number): Promise<void> {
     const level = this.level(spaceId)
     if (level === 'write') return
     if (level === 'none') throw new NotFoundError(`No space with id ${spaceId}.`)
     const space = this.spaces.find(s => s.id === spaceId) ?? (await this.pages.getSpace(spaceId))
-    throw new AccessError(`You can read "${space.name}", but not change it. ${ASK_TO_ALLOW}`)
+    throw new AccessError(`You can read "${space.name}", but not change it. ${this.who.ask}`)
   }
+}
+
+/** The wiki as a person sees it in the browser: the spaces they own and are a member of. */
+export async function userWiki(sql: Sql, pages: PageService, userId: number): Promise<GuardedWiki> {
+  return GuardedWiki.open(pages, {
+    access: await accessFor(sql, userId),
+    userId,
+    // Every user can create a space, and owns it.
+    canCreateSpaces: true,
+    ask: ASK_OWNER,
+  })
 }

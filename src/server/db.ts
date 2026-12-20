@@ -60,8 +60,21 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
         name       text        NOT NULL,
         slug       text        NOT NULL UNIQUE,
         position   integer     NOT NULL DEFAULT 0,
+        -- Exactly one per space. No ON DELETE: a user who owns spaces cannot be
+        -- deleted until they are handed over.
+        owner_id   integer     NOT NULL REFERENCES users (id),
         created_at timestamptz NOT NULL DEFAULT now()
       );
+      CREATE INDEX spaces_owner_idx ON spaces (owner_id);
+
+      -- Everyone in a space but its owner, who has no row here.
+      CREATE TABLE space_members (
+        space_id integer NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
+        user_id  integer NOT NULL REFERENCES users (id)  ON DELETE CASCADE,
+        level    text    NOT NULL CHECK (level IN ('read', 'write')),
+        PRIMARY KEY (space_id, user_id)
+      );
+      CREATE INDEX space_members_user_idx ON space_members (user_id);
 
       CREATE TABLE pages (
         id           serial PRIMARY KEY,

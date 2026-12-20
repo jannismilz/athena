@@ -9,6 +9,7 @@
  */
 
 import { Hono } from 'hono'
+import { userWiki } from './access.ts'
 import type { Env } from './auth.ts'
 import { getSetting, type Sql } from './db.ts'
 import { embeddingsFor } from './embeddings.ts'
@@ -295,7 +296,14 @@ export function searchRoutes(services: Services): Hono<Env> {
     const query = (c.req.query('q') ?? '').trim()
     if (!query) return c.json([])
     const started = performance.now()
-    const result = await searchPages(services, query, Number(c.req.query('limit') ?? 10))
+    // Only the spaces you can read. Without any, nothing is found.
+    const wiki = await userWiki(services.sql, services.pages, c.var.user.id)
+    const result = await searchPages(
+      services,
+      query,
+      Number(c.req.query('limit') ?? 10),
+      wiki.readable,
+    )
     await recordEvent(services.sql, {
       userId: c.var.user.id,
       actor: c.var.user.username,

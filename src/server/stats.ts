@@ -2,9 +2,14 @@
  * Statistics: v1's dashboard panels, now from one database. What is in the
  * wiki, what the AIs did with it, whether search keeps up, and how much space
  * uploads take.
+ *
+ * Every user gets their own: content from the spaces they can read, activity
+ * from their own searches and AI logins. Sizes of the whole install are for
+ * admins only.
  */
 
 import { Hono } from 'hono'
+import { userWiki } from './access.ts'
 import type { Env } from './auth.ts'
 import type { Sql } from './db.ts'
 import { type Thresholds, thresholdsFor } from './search.ts'
@@ -42,9 +47,10 @@ export type Stats = {
     pages: number
     words: number
     versions: number
-    files: number
-    fileBytes: number
-    databaseBytes: number
+    /** Sizes of the whole install: null unless you are an admin. */
+    files: number | null
+    fileBytes: number | null
+    databaseBytes: number | null
   }
   /** AI calls over the period, in UTC. A month is named by its first day. */
   calls: { bucket: Bucket; points: CallPoint[] }
@@ -77,12 +83,17 @@ const WORDS = `regexp_count(p.markdown, '\\S+')`
 const daySpan = (first: number, now: number) =>
   Math.max(Math.floor(now / DAY_MS) - Math.floor(first / DAY_MS) + 1, 1)
 
+/** Whose statistics: their own events, the pages of the spaces they can read. */
+export type StatsScope = { userId: number; spaceIds: number[]; admin: boolean }
+
 export async function collectStats(
   sql: Sql,
+  scope: StatsScope,
   thresholds: Thresholds | null,
   days: number | null = 30,
   staleDays = 180,
 ): Promise<Stats> {
+  const { userId, spaceIds } = scope
   // Without thresholds for the model, a search without a keyword hit counts as poor.
   const poor = thresholds?.poor ?? 2
   const now = Date.now()
@@ -90,7 +101,9 @@ export async function collectStats(
   // panel starts at the epoch: the owner's searches from before that call still count.
   let firstCall: number | null = null
   if (days === null) {
-    const [row] = await sql`SELECT min(ts) AS first FROM events WHERE tool <> 'search'`
+    const [row] = await sql`
+      SELECT min(ts) AS first FROM events WHERE tool <> 'search' AND user_id = ${userId}
+    `
     firstCall = row?.first ? new Date(row.first as string | Date).getTime() : null
   }
   const since = days === null ? new Date(0) : new Date(now - days * DAY_MS)
@@ -111,7 +124,7 @@ export async function collectStats(
     WITH RECURSIVE tree AS (
       SELECT p.id, s.slug || '/' || p.slug AS path
       FROM pages p JOIN spaces s ON s.id = p.space_id
-      WHERE p.parent_id IS NULL AND p.deleted_at IS NULL
+      WHERE p.parent_id IS NULL AND p.deleted_at IS NULL AND p.space_id = ANY(${spaceIds}::int[])
       UNION ALL
       SELECT c.id, tree.path || '/' || c.slug
       FROM pages c JOIN tree ON c.parent_id = tree.id
@@ -135,65 +148,81 @@ export async function collectStats(
     failures,
     pathRows,
   ] = await Promise.all([
-    sql.unsafe(`
-      SELECT
-        (SELECT count(*)::int FROM spaces) AS spaces,
-        (SELECT count(*)::int FROM pages WHERE deleted_at IS NULL) AS pages,
-        (SELECT coalesce(sum(${WORDS}), 0)::bigint FROM pages p WHERE p.deleted_at IS NULL) AS words,
-        (SELECT count(*)::int FROM page_versions) AS versions,
-        (SELECT count(*)::int FROM files) AS files,
-        (SELECT coalesce(sum(size), 0)::bigint FROM files) AS file_bytes,
-        pg_database_size(current_database())::bigint AS database_bytes
-    `),
+    sql.unsafe(
+      `SELECT
+        (SELECT count(*)::int FROM spaces WHERE id = ANY($1::int[])) AS spaces,
+        (SELECT count(*)::int FROM pages p WHERE p.deleted_at IS NULL AND p.space_id = ANY($1::int[])) AS pages,
+        (SELECT coalesce(sum(${WORDS}), 0)::bigint FROM pages p
+         WHERE p.deleted_at IS NULL AND p.space_id = ANY($1::int[])) AS words,
+        (SELECT count(*)::int FROM page_versions v JOIN pages p ON p.id = v.page_id
+         WHERE p.space_id = ANY($1::int[])) AS versions
+        ${
+          scope.admin
+            ? `, (SELECT count(*)::int FROM files) AS files,
+               (SELECT coalesce(sum(size), 0)::bigint FROM files) AS file_bytes,
+               pg_database_size(current_database())::bigint AS database_bytes`
+            : ''
+        }`,
+      [spaceIds],
+    ),
     sql`
       SELECT to_char(date_trunc(${unit}, ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS date,
              count(*)::int AS n
-      FROM events WHERE ts >= ${since} AND tool <> 'search' GROUP BY 1 ORDER BY 1
+      FROM events WHERE ts >= ${since} AND tool <> 'search' AND user_id = ${userId}
+      GROUP BY 1 ORDER BY 1
     `,
     sql`
       SELECT tool AS label, count(*)::int AS n FROM events
-      WHERE ts >= ${since} AND tool <> 'search' GROUP BY 1 ORDER BY 2 DESC
+      WHERE ts >= ${since} AND tool <> 'search' AND user_id = ${userId}
+      GROUP BY 1 ORDER BY 2 DESC
     `,
     sql`
       SELECT actor AS label, count(*)::int AS n FROM events
-      WHERE ts >= ${since} AND tool <> 'search' GROUP BY 1 ORDER BY 2 DESC
+      WHERE ts >= ${since} AND tool <> 'search' AND user_id = ${userId}
+      GROUP BY 1 ORDER BY 2 DESC
     `,
     sql`
       SELECT s.name AS label, count(p.id)::int AS n
       FROM spaces s LEFT JOIN pages p ON p.space_id = s.id AND p.deleted_at IS NULL
+      WHERE s.id = ANY(${spaceIds}::int[])
       GROUP BY s.id, s.name ORDER BY 2 DESC, s.name
     `,
     sql`
       SELECT query, count(*)::int AS n, max(ts) AS last_seen FROM events
-      WHERE ts >= ${since} AND coalesce(query, '') <> '' GROUP BY 1 ORDER BY 2 DESC LIMIT 10
+      WHERE ts >= ${since} AND coalesce(query, '') <> '' AND user_id = ${userId}
+      GROUP BY 1 ORDER BY 2 DESC LIMIT 10
     `,
     // Both methods scored poorly: no keyword hit and no close vector match.
     sql`
       SELECT query, count(*)::int AS n, max(ts) AS last_seen FROM events
-      WHERE ts >= ${since} AND coalesce(query, '') <> '' AND ok
+      WHERE ts >= ${since} AND coalesce(query, '') <> '' AND ok AND user_id = ${userId}
         AND coalesce(keyword_hits, 0) = 0
         AND coalesce(best_similarity, 0) < ${poor}
       GROUP BY 1 ORDER BY 2 DESC, 3 DESC LIMIT 10
     `,
     sql.unsafe(
       `SELECT p.id, p.title, p.updated_at, ${WORDS} AS words FROM pages p
-       WHERE p.deleted_at IS NULL AND p.updated_at < $1 ORDER BY p.updated_at LIMIT 10`,
-      [staleBefore],
+       WHERE p.deleted_at IS NULL AND p.updated_at < $1 AND p.space_id = ANY($2::int[])
+       ORDER BY p.updated_at LIMIT 10`,
+      [staleBefore, spaceIds],
     ),
     sql.unsafe(
       `SELECT p.id, p.title, p.updated_at, ${WORDS} AS words FROM pages p
-       WHERE p.deleted_at IS NULL ORDER BY length(p.markdown) DESC LIMIT 10`,
+       WHERE p.deleted_at IS NULL AND p.space_id = ANY($1::int[])
+       ORDER BY length(p.markdown) DESC LIMIT 10`,
+      [spaceIds],
     ),
     sql`
       SELECT count(*)::int AS pages,
              count(*) FILTER (WHERE indexed_rev >= rev)::int AS indexed,
-             (SELECT count(*)::int FROM chunks) AS chunks
-      FROM pages WHERE deleted_at IS NULL
+             (SELECT count(*)::int FROM chunks c JOIN pages cp ON cp.id = c.page_id
+              WHERE cp.deleted_at IS NULL AND cp.space_id = ANY(${spaceIds}::int[])) AS chunks
+      FROM pages WHERE deleted_at IS NULL AND space_id = ANY(${spaceIds}::int[])
     `,
     sql`SELECT value FROM settings WHERE key = 'embedding_model'`,
     sql`
       SELECT tool, coalesce(error, 'unknown') AS error, ts FROM events
-      WHERE ts >= ${since} AND NOT ok ORDER BY ts DESC LIMIT 10
+      WHERE ts >= ${since} AND NOT ok AND user_id = ${userId} ORDER BY ts DESC LIMIT 10
     `,
     paths,
   ])
@@ -221,9 +250,9 @@ export async function collectStats(
       pages: Number(totals?.pages ?? 0),
       words: Number(totals?.words ?? 0),
       versions: Number(totals?.versions ?? 0),
-      files: Number(totals?.files ?? 0),
-      fileBytes: Number(totals?.file_bytes ?? 0),
-      databaseBytes: Number(totals?.database_bytes ?? 0),
+      files: scope.admin ? Number(totals?.files ?? 0) : null,
+      fileBytes: scope.admin ? Number(totals?.file_bytes ?? 0) : null,
+      databaseBytes: scope.admin ? Number(totals?.database_bytes ?? 0) : null,
     },
     calls: {
       bucket,
@@ -287,7 +316,10 @@ export function statsRoutes(services: Services): Hono<Env> {
     const raw = c.req.query('days')
     const days = raw === 'all' ? null : Math.min(Math.max(Number(raw ?? 30) || 30, 1), 365)
     const thresholds = thresholdsFor(services.config.EMBEDDINGS_MODEL)
-    return c.json(await collectStats(services.sql, thresholds, days))
+    const { user } = c.var
+    const wiki = await userWiki(services.sql, services.pages, user.id)
+    const scope = { userId: user.id, spaceIds: wiki.readable, admin: user.role === 'admin' }
+    return c.json(await collectStats(services.sql, scope, thresholds, days))
   })
   return app
 }

@@ -307,7 +307,9 @@ describe('tools', () => {
     expect(result.data).toMatchObject({ path: 'archive/old-servers', trashedPages: 2 })
     expect(result.data.note).toContain('restore')
     expect((await call(cursor, 'get_page', { path: 'archive/old-servers/dns' })).ok).toBe(false)
-    expect((await pages.listTrash()).map(item => item.path)).toEqual(['archive/old-servers'])
+    expect(
+      (await pages.listTrash((await pages.listSpaces()).map(s => s.id))).map(item => item.path),
+    ).toEqual(['archive/old-servers'])
   })
 
   test('save_conversation files under Conversations and the month', async () => {
@@ -426,7 +428,7 @@ describe('permissions', () => {
       ['Secret', 'none', secretWord],
     ] as const
     for (const [name, level, word] of plan) {
-      const space = await pages.createSpace(name)
+      const space = await pages.createSpace(name, admin.id)
       // The hidden page also says "feline", for a search by meaning without its word.
       const extra = name === 'Secret' ? ' A feline sleeps on the piano.' : ''
       const page = await pages.createPage(
@@ -717,7 +719,7 @@ describe('permissions', () => {
   test('save_conversation into a read-only Conversations says so and makes no second one', async () => {
     const found = await pages.resolve('conversations')
     const conversations =
-      found?.kind === 'space' ? found.space : await pages.createSpace('Conversations')
+      found?.kind === 'space' ? found.space : await pages.createSpace('Conversations', admin.id)
     const client = await connect(
       (await createToken('Archivist', { default: 'write', spaces: { [conversations.id]: 'read' } }))
         .token,
@@ -742,7 +744,7 @@ describe('permissions', () => {
         })
       ).token,
     )
-    await pages.createSpace('Brand New')
+    await pages.createSpace('Brand New', admin.id)
     const listed = async (client: Client) =>
       (await call(client, 'list_spaces')).data.map((space: { name: string }) => space.name)
     expect(await listed(reader)).toContain('Brand New')

@@ -1,15 +1,19 @@
 /**
- * The JSON API the browser app uses. Every route needs a login, and every
- * write goes through the page service, like the MCP tools.
+ * The JSON API the browser app uses. Every route needs a login. Pages, versions
+ * and the trash are reached only through the user's GuardedWiki, the same
+ * guard the MCP tools get, so a space you are not in does not exist here.
  */
 
+import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { Auth, Env } from './auth.ts'
-import type { Sql } from './db.ts'
+import { AccessError, userWiki } from './access.ts'
+import type { Env } from './auth.ts'
 import { MAX_FILE_BYTES, saveFile } from './files.ts'
-import { InvalidError, type PageService } from './pages.ts'
-import { actorOf, checkPassword, findUser, setPassword } from './users.ts'
+import { InvalidError, type Space } from './pages.ts'
+import type { Services } from './services.ts'
+import { listMembers, removeMember, setMember, transferSpace } from './spaces.ts'
+import { actorOf, checkPassword, findUser, listUserNames, setPassword } from './users.ts'
 
 const id = (value: string): number => {
   const n = Number(value)
@@ -32,8 +36,27 @@ async function body<T extends z.ZodType>(request: Request, schema: T): Promise<z
 
 const optionalId = z.number().int().positive().optional()
 
-export function apiRoutes(sql: Sql, pages: PageService, auth: Auth): Hono<Env> {
+/** A space as the app gets it: with what you can do there. */
+export type SpaceView = Space & { level: 'read' | 'write'; owner: boolean }
+
+export function apiRoutes(services: Services): Hono<Env> {
+  const { sql, pages, auth } = services
   const app = new Hono<Env>()
+
+  /** The wiki as the user of this request sees it. */
+  const wikiFor = (c: Context<Env>) => userWiki(sql, pages, c.var.user.id)
+
+  /**
+   * A space the user owns, for the routes only its owner may use. A hidden
+   * space answers 404, a visible one owned by someone else 403.
+   */
+  const ownedSpace = async (c: Context<Env>): Promise<Space> => {
+    const space = await (await wikiFor(c)).getSpace(id(c.req.param('id') ?? ''))
+    if (space.ownerId !== c.var.user.id) {
+      throw new AccessError(`Only the owner of "${space.name}" can do that.`)
+    }
+    return space
+  }
 
   // ── Who you are ─────────────────────────────────────────────────────────
 
@@ -65,38 +88,85 @@ export function apiRoutes(sql: Sql, pages: PageService, auth: Auth): Hono<Env> {
 
   // ── Spaces ──────────────────────────────────────────────────────────────
 
-  app.get('/spaces', async c => c.json(await pages.listSpaces()))
+  app.get('/spaces', async c => {
+    const wiki = await wikiFor(c)
+    const spaces: SpaceView[] = (await wiki.listSpaces()).map(space => ({
+      ...space,
+      level: wiki.level(space.id) === 'write' ? 'write' : 'read',
+      owner: space.ownerId === c.var.user.id,
+    }))
+    return c.json(spaces)
+  })
 
+  /** Every user can create a space, and owns it. */
   app.post('/spaces', async c => {
     const { name } = await body(c.req.raw, z.object({ name: z.string() }))
-    return c.json(await pages.createSpace(name), 201)
+    return c.json(await (await wikiFor(c)).createSpace(name), 201)
   })
 
   app.patch('/spaces/:id', async c => {
-    const change = await body(
-      c.req.raw,
-      z.object({ name: z.string().optional(), position: z.number().int().min(0).optional() }),
-    )
-    return c.json(await pages.updateSpace(id(c.req.param('id')), change))
+    const { name } = await body(c.req.raw, z.object({ name: z.string() }))
+    const space = await ownedSpace(c)
+    return c.json(await pages.updateSpace(space.id, { name }))
   })
 
   app.delete('/spaces/:id', async c => {
-    await pages.deleteSpace(id(c.req.param('id')))
+    const space = await ownedSpace(c)
+    await pages.deleteSpace(space.id)
     return c.json({ ok: true })
   })
 
-  app.get('/spaces/:id/pages', async c => c.json(await pages.listPages(id(c.req.param('id')))))
+  app.get('/spaces/:id/pages', async c => {
+    return c.json(await (await wikiFor(c)).listPages(id(c.req.param('id'))))
+  })
+
+  // ── Members ─────────────────────────────────────────────────────────────
+
+  /** Readable by every member, so they can see who else is in the space. */
+  app.get('/spaces/:id/members', async c => {
+    const space = await (await wikiFor(c)).getSpace(id(c.req.param('id')))
+    return c.json(await listMembers(sql, space.id))
+  })
+
+  app.put('/spaces/:id/members/:userId', async c => {
+    const { level } = await body(c.req.raw, z.object({ level: z.enum(['read', 'write']) }))
+    const space = await ownedSpace(c)
+    await setMember(sql, space.id, id(c.req.param('userId')), level)
+    return c.json(await listMembers(sql, space.id))
+  })
+
+  /** The owner removes a member, or a member leaves. */
+  app.delete('/spaces/:id/members/:userId', async c => {
+    const space = await (await wikiFor(c)).getSpace(id(c.req.param('id')))
+    const userId = id(c.req.param('userId'))
+    if (userId !== c.var.user.id && space.ownerId !== c.var.user.id) {
+      throw new AccessError(`Only the owner of "${space.name}" can remove its members.`)
+    }
+    await removeMember(sql, space.id, userId)
+    return c.json({ ok: true })
+  })
+
+  /** Hands the space over. You stay in it with write access. */
+  app.post('/spaces/:id/owner', async c => {
+    const { userId } = await body(c.req.raw, z.object({ userId: z.number().int().positive() }))
+    const space = await ownedSpace(c)
+    await transferSpace(sql, space.id, userId)
+    return c.json(await listMembers(sql, space.id))
+  })
+
+  /** Every user's name, for picking members. It tells who has an account, nothing else. */
+  app.get('/users/names', async c => c.json(await listUserNames(sql)))
 
   // ── Pages ───────────────────────────────────────────────────────────────
 
   /** `?path=work/servers/dns`. Old addresses answer with `redirect` set. */
   app.get('/resolve', async c => {
-    const found = await pages.resolve(c.req.query('path') ?? '')
+    const found = await (await wikiFor(c)).resolve(c.req.query('path') ?? '')
     if (!found) return c.json({ error: 'No page at this address.' }, 404)
     return c.json(found)
   })
 
-  app.get('/pages/:id', async c => c.json(await pages.getPage(id(c.req.param('id')))))
+  app.get('/pages/:id', async c => c.json(await (await wikiFor(c)).getPage(id(c.req.param('id')))))
 
   app.post('/pages', async c => {
     const input = await body(
@@ -109,7 +179,7 @@ export function apiRoutes(sql: Sql, pages: PageService, auth: Auth): Hono<Env> {
         position: z.number().int().min(0).optional(),
       }),
     )
-    return c.json(await pages.createPage(input, actorOf(c.var.user)), 201)
+    return c.json(await (await wikiFor(c)).createPage(input, actorOf(c.var.user)), 201)
   })
 
   /** Answers 409 with the current page when it changed since `baseRev`. */
@@ -123,7 +193,8 @@ export function apiRoutes(sql: Sql, pages: PageService, auth: Auth): Hono<Env> {
         updateSlug: z.boolean().optional(),
       }),
     )
-    return c.json(await pages.savePage(id(c.req.param('id')), change, actorOf(c.var.user)))
+    const wiki = await wikiFor(c)
+    return c.json(await wiki.savePage({ id: id(c.req.param('id')) }, change, actorOf(c.var.user)))
   })
 
   app.post('/pages/:id/move', async c => {
@@ -135,22 +206,26 @@ export function apiRoutes(sql: Sql, pages: PageService, auth: Auth): Hono<Env> {
         position: z.number().int().min(0).optional(),
       }),
     )
-    return c.json(await pages.movePage(id(c.req.param('id')), target))
+    return c.json(await (await wikiFor(c)).movePage({ id: id(c.req.param('id')) }, target))
   })
 
   app.delete('/pages/:id', async c => {
-    return c.json({ trashed: await pages.trashPage(id(c.req.param('id'))) })
+    const wiki = await wikiFor(c)
+    return c.json({ trashed: await wiki.trashPage({ id: id(c.req.param('id')) }) })
   })
 
   app.get('/pages/:id/versions', async c => {
-    return c.json(await pages.listVersions(id(c.req.param('id'))))
+    return c.json(await (await wikiFor(c)).listVersions({ id: id(c.req.param('id')) }))
   })
 
-  app.get('/versions/:id', async c => c.json(await pages.getVersion(id(c.req.param('id')))))
+  app.get('/versions/:id', async c => {
+    return c.json(await (await wikiFor(c)).getVersion(id(c.req.param('id'))))
+  })
 
   app.post('/pages/:id/versions/:version/restore', async c => {
-    const page = await pages.restoreVersion(
-      id(c.req.param('id')),
+    const wiki = await wikiFor(c)
+    const page = await wiki.restoreVersion(
+      { id: id(c.req.param('id')) },
       id(c.req.param('version')),
       actorOf(c.var.user),
     )
@@ -159,21 +234,32 @@ export function apiRoutes(sql: Sql, pages: PageService, auth: Auth): Hono<Env> {
 
   // ── Trash ───────────────────────────────────────────────────────────────
 
-  app.get('/trash', async c => c.json(await pages.listTrash()))
+  /** What is in the trash of the spaces you can read. */
+  app.get('/trash', async c => c.json(await (await wikiFor(c)).listTrash()))
 
-  app.post('/trash/:id/restore', async c => c.json(await pages.restorePage(id(c.req.param('id')))))
+  app.post('/trash/:id/restore', async c => {
+    return c.json(await (await wikiFor(c)).restorePage(id(c.req.param('id'))))
+  })
 
   app.delete('/trash/:id', async c => {
-    await pages.purgePage(id(c.req.param('id')))
+    await (await wikiFor(c)).purgePage(id(c.req.param('id')))
     return c.json({ ok: true })
   })
 
-  app.delete('/trash', async c => c.json({ deleted: await pages.emptyTrash() }))
+  /** Empties the trash of the spaces you can write. Others' trash stays. */
+  app.delete('/trash', async c => c.json({ deleted: await (await wikiFor(c)).emptyTrash() }))
 
   // ── Files ───────────────────────────────────────────────────────────────
 
-  /** Multipart with one `file` field. Answers with the URL to put in the Markdown. */
+  /**
+   * Multipart with one `file` field. Answers with the URL to put in the
+   * Markdown. Needs write access to a space: someone who can only read has
+   * nothing to put an upload into.
+   */
   app.post('/files', async c => {
+    if (!(await wikiFor(c)).writable.length) {
+      throw new AccessError('You can upload files once you can write in a space.')
+    }
     const length = Number(c.req.header('content-length') ?? 0)
     if (length > MAX_FILE_BYTES + 64 * 1024) throw new InvalidError('Files can be at most 25 MB.')
     const form = await c.req.formData()

@@ -8,7 +8,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { GuardedWiki } from './access.ts'
+import { ASK_TO_ALLOW, GuardedWiki } from './access.ts'
 import type { Env } from './auth.ts'
 import {
   deleteClient,
@@ -89,7 +89,16 @@ export function mcpRoutes(services: Services): Hono {
 
     // A fresh server per request: nothing lives between requests, so a
     // restart or a second instance never strands a client mid-conversation.
-    const wiki = await GuardedWiki.open(services.pages, login.access)
+    // Until plan 14 gives every AI login its user, the first admin owns what an
+    // AI creates and counts its calls in their statistics. Plan 14 removes this.
+    const userId = await firstAdminId(services)
+    const wiki = await GuardedWiki.open(services.pages, {
+      access: login.access,
+      userId,
+      // A new space falls under the login's default level, so only Read and write everywhere may.
+      canCreateSpaces: login.access.default === 'write',
+      ask: ASK_TO_ALLOW,
+    })
     const server = new McpServer(
       { name: 'athena', version: '2.0.0' },
       { instructions: instructionsFor(wiki) },
@@ -100,7 +109,7 @@ export function mcpRoutes(services: Services): Hono {
       search: (query, limit) => searchPages(services, query, limit, wiki.readable),
       wiki,
       actor: { name: login.name, kind: 'ai' },
-      userId: await firstAdminId(services),
+      userId,
     })
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

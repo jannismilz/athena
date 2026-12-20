@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
 import { DROP_EMPTY_EDITS, type Sql } from './db.ts'
-import { testDatabase } from './testing.ts'
+import { testDatabase, testUser } from './testing.ts'
 
 const sql: Sql = await testDatabase()
 
 test('003_drop_empty_edits removes only edits that changed nothing', async () => {
-  const [space] = await sql`INSERT INTO spaces (name, slug) VALUES ('S', 's') RETURNING id`
+  const owner = await testUser(sql)
+  const [space] = await sql`
+    INSERT INTO spaces (name, slug, owner_id) VALUES ('S', 's', ${owner.id}) RETURNING id
+  `
   const page = async (slug: string) =>
     (
       await sql`

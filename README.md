@@ -216,6 +216,19 @@ The details, for when you run Athena for real.
 
 - **Spaces** hold pages, and pages hold subpages. A folder is a page without
   text. Addresses follow the tree: `/p/work/servers/dns`.
+- **Owners and members.** Every user can create a space and owns it. The owner
+  adds members, who can read, or read and write. Nobody else knows the space
+  exists, admins included.
+
+  | You are | You can |
+  |---|---|
+  | Not a member | Nothing. The space does not exist for you |
+  | Member, read | Read pages and their history, and search them |
+  | Member, write | Also create, edit, move, restore versions, use the trash and upload |
+  | Owner | Also rename the space, delete it, manage its members and hand it over |
+
+  A space has exactly one owner. Handing it over makes you a member with write
+  access. A member can leave a space; the owner hands it over first.
 - **Command palette.** ⌘K (Ctrl+K) finds pages by title and by text, and runs
   commands: create a page or a space, go to a space, the trash, statistics or
   settings, act on the open page (history, PDF and Markdown export, copy as
@@ -257,8 +270,10 @@ The details, for when you run Athena for real.
 - **Addresses** come from titles (`Größe` becomes `groesse`) and change when you
   leave the title field. Old addresses keep working after a rename or a move,
   subpages included.
-- **Trash.** Deleting a page sends it and its subpages to the trash. Only you
-  can empty it. AIs with write access can delete, but not for good.
+- **Trash.** Deleting a page sends it and its subpages to the trash. It lists
+  what was deleted in the spaces you can read. Restoring, deleting for good and
+  *Empty trash* need write access, and empty only the spaces you can write. AIs
+  with write access can delete, but not for good.
 - **PDF.** Export from the page menu. The print view is always light, even in
   dark mode.
 - **Markdown.** *Export Markdown* in the page menu downloads the page as a file
@@ -266,6 +281,9 @@ The details, for when you run Athena for real.
   Images and links to pages point back to the wiki, for someone logged in.
 - **Statistics** show what is in the wiki, which AI did what, searches that
   found nothing, the state of the search index, and how much space uploads use.
+  They are your own: pages of the spaces you can read, your own searches and AI
+  calls. The sizes of uploads and the database cover the whole install, so only
+  admins see them.
   The AI calls, searches and failures cover the last 7, 30 or 90 days, the last
   year, or all time; beyond a year the chart counts calls per month.
 
@@ -500,6 +518,23 @@ with the dump; if you skip it, the indexer rebuilds it.
   `docker compose exec wiki bun run reset-password admin`, or `bun run reset-password <username>`
   with `DATABASE_URL` set outside Docker.
 - The server accepts writes from browsers only from its own origin.
+
+**What a user can reach**
+
+- A user sees only the spaces they own or are a member of. The server checks this on every
+  request, in search, the trash and the statistics. A space you are not in gives the same answer
+  as one that does not exist, also by an old address or a page id. One you can read but not
+  change answers that you can only read it.
+- Being an admin gives no access to spaces. An admin only manages users, and for now AI logins:
+  until each AI login belongs to a user, only an admin can connect an AI or change one.
+- Four limits remain:
+  - A link to an upload works for every logged-in user. Someone removed from a space who kept
+    such a link can still open the file.
+  - Space addresses are shared by all users. If your new space *Notes* gets the address
+    `notes-2`, you learn that a space with the address `notes` exists somewhere.
+  - If a page you can read links to a page in a space you cannot, you see the link's text and
+    address.
+  - What someone has read, they have read. Removing a member does not take it back.
 
 **What an AI can reach**
 

@@ -12,7 +12,8 @@ import { pathSegments, slugify, uniqueSlug } from './slug.ts'
 /** Who made a change, as the history shows it. A user's name is their username. */
 export type Actor = { name: string; kind: 'human' | 'ai' }
 
-export type Space = { id: number; name: string; slug: string; position: number }
+/** `ownerId` is the user who manages the space: its name, its members and its owner. */
+export type Space = { id: number; name: string; slug: string; position: number; ownerId: number }
 
 export type PageSummary = {
   id: number
@@ -46,6 +47,7 @@ export type Version = VersionSummary & { markdown: string }
 
 export type TrashItem = {
   id: number
+  spaceId: number
   title: string
   path: string
   spaceName: string
@@ -91,6 +93,7 @@ const toSpace = (row: Row): Space => ({
   name: row.name,
   slug: row.slug,
   position: row.position,
+  ownerId: row.owner_id,
 })
 
 const toVersion = (row: Row): VersionSummary => ({
@@ -144,23 +147,24 @@ export class PageService {
     return toSpace(row)
   }
 
-  async createSpace(name: string): Promise<Space> {
+  /** The owner is required, so no caller can make a space that belongs to nobody. */
+  async createSpace(name: string, ownerId: number): Promise<Space> {
     const clean = cleanTitle(name)
     return this.sql.begin(async tx => {
       await lockStructure(tx)
       const taken = new Set((await tx`SELECT slug FROM spaces`).map(r => r.slug as string))
       const [row] = await tx`
-        INSERT INTO spaces (name, slug, position)
+        INSERT INTO spaces (name, slug, position, owner_id)
         VALUES (${clean}, ${uniqueSlug(slugify(clean), taken)},
-                (SELECT coalesce(max(position) + 1, 0) FROM spaces))
+                (SELECT coalesce(max(position) + 1, 0) FROM spaces), ${ownerId})
         RETURNING *
       `
       return toSpace(row!)
     }) as Promise<Space>
   }
 
-  /** Rename and reorder. A rename keeps the old address working. */
-  async updateSpace(id: number, change: { name?: string; position?: number }): Promise<Space> {
+  /** Rename. The old address keeps working. */
+  async updateSpace(id: number, change: { name?: string }): Promise<Space> {
     await this.sql.begin(async tx => {
       await lockStructure(tx)
       const [space] = await tx`SELECT * FROM spaces WHERE id = ${id}`
@@ -174,12 +178,6 @@ export class PageService {
         const slug = uniqueSlug(slugify(name), taken)
         await tx`UPDATE spaces SET name = ${name}, slug = ${slug} WHERE id = ${id}`
         if (slug !== space.slug) await addAlias(tx, space.slug, { spaceId: id })
-      }
-      if (change.position !== undefined) {
-        const others = (
-          await tx`SELECT id FROM spaces WHERE id <> ${id} ORDER BY position, id`
-        ).map(r => r.id as number)
-        await renumber(tx, 'spaces', insertAt(others, id, change.position))
       }
     })
     return this.getSpace(id)
@@ -359,7 +357,6 @@ export class PageService {
       if (input.position !== undefined) {
         await renumber(
           tx,
-          'pages',
           insertAt(
             siblings.map(s => s.id),
             newId,
@@ -536,7 +533,6 @@ export class PageService {
       }
       await renumber(
         tx,
-        'pages',
         insertAt(
           siblings.map(s => s.id),
           id,
@@ -596,18 +592,22 @@ export class PageService {
     return this.getPage(id)
   }
 
-  /** Pages deleted on their own, newest first. Their subpages come back with them. */
-  async listTrash(): Promise<TrashItem[]> {
+  /**
+   * Pages deleted on their own in the given spaces, newest first. Their
+   * subpages come back with them.
+   */
+  async listTrash(spaceIds: number[]): Promise<TrashItem[]> {
     const rows = await this.sql`
-      SELECT p.id, p.title, p.deleted_at, s.name AS space_name,
+      SELECT p.id, p.space_id, p.title, p.deleted_at, s.name AS space_name,
              (SELECT count(*)::int FROM pages c WHERE c.trashed_with = p.id AND c.id <> p.id) AS subpages
       FROM pages p JOIN spaces s ON s.id = p.space_id
-      WHERE p.deleted_at IS NOT NULL AND p.trashed_with = p.id
+      WHERE p.deleted_at IS NOT NULL AND p.trashed_with = p.id AND p.space_id = ANY(${spaceIds}::int[])
       ORDER BY p.deleted_at DESC
     `
     return Promise.all(
       rows.map(async row => ({
         id: row.id,
+        spaceId: row.space_id,
         title: row.title,
         path: await this.pathOf(row.id),
         spaceName: row.space_name,
@@ -626,9 +626,11 @@ export class PageService {
     if (!deleted.length) throw new NotFoundError(`No page with id ${id} in the trash.`)
   }
 
-  async emptyTrash(): Promise<number> {
+  /** Deletes for good what is in the trash of the given spaces. */
+  async emptyTrash(spaceIds: number[]): Promise<number> {
     const deleted = await this.sql`
-      DELETE FROM pages WHERE deleted_at IS NOT NULL RETURNING id
+      DELETE FROM pages WHERE deleted_at IS NOT NULL AND space_id = ANY(${spaceIds}::int[])
+      RETURNING id
     `
     return deleted.length
   }
@@ -726,10 +728,10 @@ function insertAt(ids: number[], id: number, position: number): number[] {
   return [...rest.slice(0, at), id, ...rest.slice(at)]
 }
 
-async function renumber(tx: Tx, table: 'pages' | 'spaces', ids: number[]): Promise<void> {
+async function renumber(tx: Tx, ids: number[]): Promise<void> {
   if (!ids.length) return
   await tx.unsafe(
-    `UPDATE ${table} AS t SET position = o.position - 1
+    `UPDATE pages AS t SET position = o.position - 1
      FROM unnest($1::int[]) WITH ORDINALITY AS o(id, position) WHERE t.id = o.id`,
     [ids],
   )

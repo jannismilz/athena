@@ -14,11 +14,14 @@ import {
 } from '../shared/access.ts'
 import {
   AccessError,
+  ASK_OWNER,
+  ASK_TO_ALLOW,
   checkAccess,
   cleanAiName,
   GuardedWiki,
   NO_ACCESS,
   readAccess,
+  userWiki,
 } from './access.ts'
 import { log } from './log.ts'
 import {
@@ -29,11 +32,22 @@ import {
   PageService,
   type Space,
 } from './pages.ts'
-import { ME, testDatabase } from './testing.ts'
+import { setMember } from './spaces.ts'
+import { ME, testDatabase, testUser } from './testing.ts'
 
 const sql = await testDatabase()
 const pages = new PageService(sql, { normalize: text => text })
 const AI: Actor = { name: 'Helper', kind: 'ai' }
+const owner = await testUser(sql)
+
+/** The guard as the MCP handler opens it for an AI login. */
+const asAi = (access: Access) =>
+  GuardedWiki.open(pages, {
+    access,
+    userId: owner.id,
+    canCreateSpaces: access.default === 'write',
+    ask: ASK_TO_ALLOW,
+  })
 
 describe('the rules', () => {
   const access: Access = { default: 'read', spaces: { '1': 'write', '4': 'none' } }
@@ -91,7 +105,7 @@ describe('the rules', () => {
   })
 
   test('checkAccess refuses unknown levels and drops spaces that do not exist', async () => {
-    const space = await pages.createSpace('Existing')
+    const space = await pages.createSpace('Existing', owner.id)
     expect(
       await checkAccess(sql, { default: 'read', spaces: { [space.id]: 'write', '99999': 'none' } }),
     ).toEqual({ default: 'read', spaces: { [space.id]: 'write' } })
@@ -111,13 +125,13 @@ describe('GuardedWiki', () => {
   let targetPage: Page
   let access: Access
 
-  const open = () => GuardedWiki.open(pages, access)
+  const open = () => asAi(access)
   const fresh = (page: Page) => pages.getPage(page.id)
 
   beforeAll(async () => {
     access = { default: 'write', spaces: {} }
     for (const level of LEVELS) {
-      const space = await pages.createSpace(`Level ${level}`)
+      const space = await pages.createSpace(`Level ${level}`, owner.id)
       spaces[level] = space
       access.spaces[String(space.id)] = level
       const page = await pages.createPage(
@@ -127,7 +141,7 @@ describe('GuardedWiki', () => {
       await pages.createPage({ parentId: page.id, title: 'Child' }, ME)
       pagesIn[level] = await pages.savePage(page.id, { markdown: 'two', baseRev: 1 }, AI)
     }
-    target = await pages.createSpace('Target')
+    target = await pages.createSpace('Target', owner.id)
     targetPage = await pages.createPage({ spaceId: target.id, title: 'Shelf' }, ME)
   })
 
@@ -149,10 +163,10 @@ describe('GuardedWiki', () => {
     expect(wiki.canWriteSomewhere).toBe(true)
     expect(wiki.canCreateSpaces).toBe(true)
 
-    const reader = await GuardedWiki.open(pages, { default: 'read', spaces: {} })
+    const reader = await asAi({ default: 'read', spaces: {} })
     expect(reader.canWriteSomewhere).toBe(false)
     expect(reader.canCreateSpaces).toBe(false)
-    const oneSpace = await GuardedWiki.open(pages, {
+    const oneSpace = await asAi({
       default: 'none',
       spaces: { [spaces.write.id]: 'write' },
     })
@@ -277,26 +291,26 @@ describe('GuardedWiki', () => {
 
   test('createSpace needs the default Read and write, and new spaces follow the default', async () => {
     for (const level of LEVELS) {
-      const wiki = await GuardedWiki.open(pages, { default: level, spaces: {} })
+      const wiki = await asAi({ default: level, spaces: {} })
       await expectWrite(level === 'write' ? 'write' : 'read', () =>
         wiki.createSpace(`Made by ${level}`),
       )
     }
-    const reader = await GuardedWiki.open(pages, { default: 'read', spaces: {} })
-    const later = await pages.createSpace('Later')
+    const reader = await asAi({ default: 'read', spaces: {} })
+    const later = await pages.createSpace('Later', owner.id)
     expect(await reader.resolve('later')).not.toBeNull()
     await expect(reader.createPage({ spaceId: later.id, title: 'X' }, AI)).rejects.toThrow(
       AccessError,
     )
-    const blind = await GuardedWiki.open(pages, { default: 'none', spaces: {} })
+    const blind = await asAi({ default: 'none', spaces: {} })
     expect(await blind.resolve('later')).toBeNull()
   })
 
   test('ensureSpace returns, refuses or creates, and never makes a second one', async () => {
     for (const level of LEVELS) {
       const name = `Shared ${level}`
-      const existing = await pages.createSpace(name)
-      const wiki = await GuardedWiki.open(pages, {
+      const existing = await pages.createSpace(name, owner.id)
+      const wiki = await asAi({
         default: 'write',
         spaces: { [existing.id]: level },
       })
@@ -307,7 +321,7 @@ describe('GuardedWiki', () => {
     expect(slugs.filter(slug => slug.startsWith('shared-'))).toHaveLength(3)
 
     for (const level of LEVELS) {
-      const wiki = await GuardedWiki.open(pages, { default: level, spaces: {} })
+      const wiki = await asAi({ default: level, spaces: {} })
       await expectWrite(level === 'write' ? 'write' : 'read', () =>
         wiki.ensureSpace(`Fresh ${level}`),
       )
@@ -322,5 +336,117 @@ describe('GuardedWiki', () => {
       'You can read "Level read", but not change it. The owner can allow it in Athena under ' +
         'Settings → AI access.',
     )
+  })
+
+  test('getPage, getVersion, getSpace and listPages of one space', async () => {
+    const wiki = await open()
+    for (const level of LEVELS) {
+      const [version] = await pages.listVersions(pagesIn[level].id)
+      await expectRead(level, () => wiki.getPage(pagesIn[level].id))
+      await expectRead(level, () => wiki.getVersion(version!.id))
+      await expectRead(level, () => wiki.getSpace(spaces[level].id))
+      await expectRead(level, () => wiki.listPages(spaces[level].id))
+    }
+    // Hidden reads like missing, with the same message.
+    const message = (run: () => Promise<unknown>) => run().catch(e => e.message)
+    const [hiddenVersion] = await pages.listVersions(pagesIn.none.id)
+    expect(await message(() => wiki.getPage(pagesIn.none.id))).toBe(
+      `No page with id ${pagesIn.none.id}.`,
+    )
+    expect(await message(() => wiki.getVersion(hiddenVersion!.id))).toBe(
+      `No version with id ${hiddenVersion!.id}.`,
+    )
+    expect(await message(() => wiki.getVersion(99_999_999))).toBe('No version with id 99999999.')
+    expect(await message(() => wiki.listPages(spaces.none.id))).toBe(
+      `No space with id ${spaces.none.id}.`,
+    )
+    expect(await message(() => wiki.listPages(99_999))).toBe('No space with id 99999.')
+    const paths = (await wiki.listPages(spaces.read.id)).map(p => p.path)
+    expect(paths).toContain('level-read/notes/child')
+    expect(paths.every(path => path.startsWith('level-read/'))).toBe(true)
+  })
+
+  test('createPage and movePage keep the position the browser sends', async () => {
+    const wiki = await open()
+    const first = await wiki.createPage({ spaceId: target.id, title: 'First', position: 0 }, AI)
+    expect(first.position).toBe(0)
+    const moved = await wiki.movePage(first, { spaceId: target.id, parentId: null, position: 1 })
+    expect(moved.position).toBe(1)
+  })
+
+  test('the trash lists what can be read, and restores and purges what can be written', async () => {
+    const wiki = await open()
+    const binned = {} as Record<Level, Page>
+    for (const level of LEVELS) {
+      binned[level] = await pages.createPage({ spaceId: spaces[level].id, title: 'Binned' }, ME)
+      await pages.trashPage(binned[level].id)
+    }
+    const listed = (await wiki.listTrash()).map(item => item.id)
+    expect(listed).toContain(binned.read.id)
+    expect(listed).toContain(binned.write.id)
+    expect(listed).not.toContain(binned.none.id)
+
+    for (const level of LEVELS) await expectWrite(level, () => wiki.restorePage(binned[level].id))
+    await pages.trashPage(binned.write.id)
+    for (const level of LEVELS) {
+      await expectWrite(level, () => wiki.purgePage(binned[level].id).then(() => true))
+    }
+    expect(await wiki.purgePage(binned.none.id).catch(e => e.message)).toBe(
+      `No page with id ${binned.none.id} in the trash.`,
+    )
+    // Still in the trash where it could not be touched.
+    expect((await pages.getPage(binned.read.id, { trashed: true })).deletedAt).not.toBeNull()
+  })
+
+  test('emptyTrash empties only the spaces that can be written', async () => {
+    const wiki = await open()
+    const binned = {} as Record<Level, Page>
+    for (const level of LEVELS) {
+      binned[level] = await pages.createPage({ spaceId: spaces[level].id, title: 'Emptied' }, ME)
+      await pages.trashPage(binned[level].id)
+    }
+    expect(await wiki.emptyTrash()).toBeGreaterThan(0)
+    const left = async (level: Level) =>
+      pages.getPage(binned[level].id, { trashed: true }).then(
+        () => true,
+        () => false,
+      )
+    expect(await left('write')).toBe(false)
+    expect(await left('read')).toBe(true)
+    expect(await left('none')).toBe(true)
+  })
+})
+
+describe('a person', () => {
+  test('sees only what they own or are a member of, and owns what they create', async () => {
+    const anna = await testUser(sql, 'anna', 'member')
+    const ben = await testUser(sql, 'ben', 'member')
+    const annas = await userWiki(sql, pages, anna.id)
+    const space = await annas.createSpace('Annas')
+    expect(space.ownerId).toBe(anna.id)
+    // Writable for the rest of the request that created it.
+    const page = await annas.createPage({ spaceId: space.id, title: 'Plan' }, ME)
+
+    const stranger = await userWiki(sql, pages, ben.id)
+    expect(await stranger.listSpaces()).toEqual([])
+    expect(await stranger.resolve(page.path)).toBeNull()
+    expect(stranger.readable).toEqual([])
+
+    await setMember(sql, space.id, ben.id, 'read')
+    const reader = await userWiki(sql, pages, ben.id)
+    expect((await reader.listSpaces()).map(s => s.id)).toEqual([space.id])
+    expect(reader.writable).toEqual([])
+    expect(reader.canCreateSpaces).toBe(true)
+    const error = await reader
+      .savePage(page, { markdown: 'x', baseRev: page.rev }, ME)
+      .catch(e => e)
+    expect(error).toBeInstanceOf(AccessError)
+    expect(error.message).toBe(`You can read "Annas", but not change it. ${ASK_OWNER}`)
+
+    const own = await reader.createSpace('Bens')
+    expect(own.ownerId).toBe(ben.id)
+    await reader.createPage({ spaceId: own.id, title: 'Mine' }, ME)
+    expect(reader.writable).toEqual([own.id])
+    expect(await (await userWiki(sql, pages, anna.id)).resolve('bens')).toBeNull()
   })
 })

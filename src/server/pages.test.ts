@@ -9,28 +9,30 @@ import {
   PageService,
   type Space,
 } from './pages.ts'
-import { ME, testDatabase } from './testing.ts'
+import { ME, testDatabase, testUser } from './testing.ts'
 
 const CLAUDE: Actor = { name: 'Claude', kind: 'ai' }
 
 const sql: Sql = await testDatabase()
 const pages = new PageService(sql, { normalize: text => text.replace(/^\* /gm, '- ') })
+const owner = await testUser(sql)
 let work: Space
 
 beforeAll(async () => {
-  work = await pages.createSpace('Work')
+  work = await pages.createSpace('Work', owner.id)
 })
 
 describe('spaces', () => {
   test('slugs come from names and stay unique', async () => {
-    const a = await pages.createSpace('Größe & Gewicht')
-    const b = await pages.createSpace('Größe & Gewicht')
+    const a = await pages.createSpace('Größe & Gewicht', owner.id)
+    const b = await pages.createSpace('Größe & Gewicht', owner.id)
     expect(a.slug).toBe('groesse-gewicht')
     expect(b.slug).toBe('groesse-gewicht-2')
+    expect(a.ownerId).toBe(owner.id)
   })
 
   test('only an empty space can be deleted', async () => {
-    const space = await pages.createSpace('Temp')
+    const space = await pages.createSpace('Temp', owner.id)
     const page = await pages.createPage({ spaceId: space.id, title: 'A' }, ME)
     expect(pages.deleteSpace(space.id)).rejects.toBeInstanceOf(InvalidError)
     await pages.trashPage(page.id)
@@ -41,7 +43,7 @@ describe('spaces', () => {
   })
 
   test('a renamed space keeps its old address', async () => {
-    const space = await pages.createSpace('Home Lab')
+    const space = await pages.createSpace('Home Lab', owner.id)
     const page = await pages.createPage({ spaceId: space.id, title: 'Router' }, ME)
     await pages.updateSpace(space.id, { name: 'Lab' })
     const found = await pages.resolve('home-lab/router')
@@ -110,7 +112,7 @@ describe('addresses', () => {
     const b = await pages.createPage({ parentId: a.id, title: 'Move B' }, ME)
     expect(pages.movePage(a.id, { parentId: b.id })).rejects.toBeInstanceOf(InvalidError)
 
-    const other = await pages.createSpace('Other')
+    const other = await pages.createSpace('Other', owner.id)
     const moved = await pages.movePage(a.id, { spaceId: other.id, parentId: null })
     expect(moved.path).toBe('other/move-a')
     expect((await pages.getPage(b.id)).spaceId).toBe(other.id)
@@ -118,7 +120,7 @@ describe('addresses', () => {
   })
 
   test('moving reorders siblings', async () => {
-    const space = await pages.createSpace('Order')
+    const space = await pages.createSpace('Order', owner.id)
     const [x, y, z] = [
       await pages.createPage({ spaceId: space.id, title: 'X' }, ME),
       await pages.createPage({ spaceId: space.id, title: 'Y' }, ME),
@@ -328,7 +330,7 @@ describe('trash', () => {
     expect(pages.getPage(grandchild.id)).rejects.toBeInstanceOf(NotFoundError)
     expect(await pages.resolve('work/projects')).toBeNull()
 
-    const trash = await pages.listTrash()
+    const trash = await pages.listTrash([work.id])
     const item = trash.find(t => t.id === root.id)
     expect(item?.subpages).toBe(2)
     expect(trash.some(t => t.id === child.id)).toBe(false)
@@ -363,5 +365,20 @@ describe('trash', () => {
     await pages.purgePage(page.id)
     expect(pages.getPage(child.id, { trashed: true })).rejects.toBeInstanceOf(NotFoundError)
     expect(await pages.listVersions(page.id)).toHaveLength(0)
+  })
+
+  test('the trash is listed and emptied only in the spaces asked for', async () => {
+    const other = await pages.createSpace('Elsewhere', owner.id)
+    const here = await pages.createPage({ spaceId: work.id, title: 'Here' }, ME)
+    const there = await pages.createPage({ spaceId: other.id, title: 'There' }, ME)
+    await pages.trashPage(here.id)
+    await pages.trashPage(there.id)
+    expect((await pages.listTrash([other.id])).map(t => [t.id, t.spaceId])).toEqual([
+      [there.id, other.id],
+    ])
+    expect(await pages.listTrash([])).toEqual([])
+    expect(await pages.emptyTrash([other.id])).toBe(1)
+    expect((await pages.getPage(here.id, { trashed: true })).deletedAt).not.toBeNull()
+    expect(pages.getPage(there.id, { trashed: true })).rejects.toBeInstanceOf(NotFoundError)
   })
 })

@@ -470,7 +470,7 @@ describe('names and permissions', () => {
   }
 
   test('the page asks for a name and access, with Allow first and the name focused', async () => {
-    await pages.createSpace('Diary')
+    await pages.createSpace('Diary', admin.id)
     const { body: client } = await register({ client_name: 'Helper', redirect_uris: [CALLBACK] })
     const html = await approvalPage(client.client_id)
     expect(html).toContain('<strong>Helper</strong> asks to use your wiki.')
@@ -486,7 +486,7 @@ describe('names and permissions', () => {
   test('the chosen name is the author, and the chosen access applies', async () => {
     const diary = await pages.resolve('diary')
     const diaryId = diary?.kind === 'space' ? diary.space.id : 0
-    const notes = await pages.createSpace('Field Notes')
+    const notes = await pages.createSpace('Field Notes', admin.id)
     const { client, tokens } = await connectClaude(
       {},
       {
@@ -615,4 +615,24 @@ describe('names and permissions', () => {
     expect(client!.access).toEqual(FULL_ACCESS)
     expect(token!.access).toEqual(FULL_ACCESS)
   })
+})
+
+test('only an admin can approve an AI, until AI logins belong to a user', async () => {
+  const member = await testUser(sql, 'mia', 'member')
+  const memberBrowser = { cookie: `${SESSION_COOKIE}=${auth.mintSession(member)}`, origin: ORIGIN }
+  const { body: client } = await register()
+  const { challenge } = pkce()
+  const url = authorizeUrl(client.client_id, challenge)
+
+  const page = await app.request(url, { headers: { cookie: memberBrowser.cookie } })
+  expect(page.status).toBe(403)
+  const html = await page.text()
+  expect(html).toContain('Only an admin can connect an AI')
+  expect(html).not.toContain('name="grant"')
+
+  // A grant shown to the admin does not let the member approve it either.
+  const approved = await decide(await consentGrant(url), 'allow', memberBrowser)
+  expect(approved.status).toBe(403)
+  const [row] = await sql`SELECT approved_at FROM oauth_clients WHERE id = ${client.client_id}`
+  expect(row!.approved_at).toBeNull()
 })

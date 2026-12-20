@@ -11,6 +11,7 @@
 import { join, normalize, sep } from 'node:path'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { AccessError } from './access.ts'
 import { apiRoutes } from './api.ts'
 import { authRoutes } from './auth.ts'
 import { fileResponse } from './files.ts'
@@ -37,6 +38,8 @@ const APP_CSP = [
 /** Maps service errors to HTTP answers. */
 export function errorStatus(error: unknown): ContentfulStatusCode {
   if (error instanceof NotFoundError) return 404
+  // A space the user can see, but not do this in.
+  if (error instanceof AccessError) return 403
   if (error instanceof ConflictError) return 409
   if (error instanceof InvalidError) return 400
   if (error instanceof Error && error.name === 'NormalizeError') return 422
@@ -44,7 +47,7 @@ export function errorStatus(error: unknown): ContentfulStatusCode {
 }
 
 export function buildApp(services: Services, options: { distDir?: string } = {}): Hono {
-  const { auth, config, sql, pages } = services
+  const { auth, config, sql } = services
   const app = new Hono()
 
   app.use(async (c, next) => {
@@ -79,7 +82,10 @@ export function buildApp(services: Services, options: { distDir?: string } = {})
   app.route('/', authRoutes(auth))
 
   app.use('/api/*', auth.requireLogin())
-  app.route('/api', apiRoutes(sql, pages, auth))
+  // AI logins belong to no user yet and reach every space their access names,
+  // so only an admin manages them until plan 14 gives each one its user.
+  app.use('/api/ai/*', auth.requireAdmin())
+  app.route('/api', apiRoutes(services))
   app.route('/api', searchRoutes(services))
   app.route('/api', statsRoutes(services))
   app.route('/api', aiAccessRoutes(services))

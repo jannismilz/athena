@@ -3,8 +3,8 @@ import type { PageSummary, SearchHit, Space } from './api.ts'
 import type { Command } from './commands.ts'
 import { type AppActions, allCommands, type Entry, matches, paletteResults } from './palette.ts'
 
-const work: Space = { id: 1, name: 'Work', slug: 'work', position: 0 }
-const home: Space = { id: 2, name: 'Home', slug: 'home', position: 1 }
+const work: Space = { id: 1, name: 'Work', slug: 'work', position: 0, ownerId: 1 }
+const home: Space = { id: 2, name: 'Home', slug: 'home', position: 1, ownerId: 1 }
 
 let nextId = 1
 function page(title: string, updatedAt = '2026-01-01T00:00:00Z', spaceId = 1): PageSummary {

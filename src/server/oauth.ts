@@ -41,6 +41,11 @@ const CODE_TTL_MS = 5 * 60_000
 /** How long the Allow button works after the page was shown. */
 const CONSENT_TTL_MS = 10 * 60_000
 /**
+ * An approved client reaches every space its access names, whoever owns it, so
+ * only an admin approves one until plan 14 gives each client its user.
+ */
+const ADMIN_ONLY = 'Only an admin can connect an AI for now.'
+/**
  * Anyone can register a client, so unapproved ones are capped and expire.
  * Approved clients are never evicted.
  */
@@ -581,10 +586,12 @@ export function oauthRoutes(services: Services): Hono {
 
     // Before any redirect to the client: otherwise anyone could register a client
     // and use this server to bounce visitors to an address of their choice.
-    if (!(await auth.user(c))) {
+    const user = await auth.user(c)
+    if (!user) {
       const back = c.req.path + new URL(c.req.url).search
       return c.redirect(`/login?next=${encodeURIComponent(back)}`, 302)
     }
+    if (user.role !== 'admin') return errorPage(ADMIN_ONLY, 403)
 
     const fail = (error: string, description: string) =>
       c.redirect(
@@ -639,8 +646,9 @@ export function oauthRoutes(services: Services): Hono {
     if (origin ? origin !== issuer : site && site !== 'same-origin') {
       return errorPage('Cross-origin request refused.', 403)
     }
-    if (!(await auth.user(c)))
-      return errorPage('Your login expired. Connect again from the AI.', 401)
+    const user = await auth.user(c)
+    if (!user) return errorPage('Your login expired. Connect again from the AI.', 401)
+    if (user.role !== 'admin') return errorPage(ADMIN_ONLY, 403)
     const form = await c.req.parseBody()
     const signed = String(form.grant ?? '')
     const grant = verifyGrant(signed, getCookie(c, SESSION_COOKIE)!)

@@ -6,20 +6,21 @@ import { startFakeEmbeddings } from './fake-embeddings.ts'
 import { indexPending, MODEL_SETTING, startIndexer, syncModel } from './indexer.ts'
 import { type Actor, PageService, type Space } from './pages.ts'
 import type { Services } from './services.ts'
-import { ME, testDatabase } from './testing.ts'
+import { ME, testDatabase, testUser } from './testing.ts'
 
 const CLAUDE: Actor = { name: 'Claude', kind: 'ai' }
 const MODEL = 'intfloat/multilingual-e5-small'
 
 const sql = await testDatabase()
 const pages = new PageService(sql, { normalize: s => s })
+const owner = await testUser(sql)
 const fake = startFakeEmbeddings()
 const embeddings = new Embeddings({ url: fake.url, model: MODEL, provider: 'tei' })
 let space: Space
 
 afterAll(() => fake.stop())
 beforeAll(async () => {
-  space = await pages.createSpace('Notes')
+  space = await pages.createSpace('Notes', owner.id)
 })
 beforeEach(async () => {
   fake.failing = false

@@ -2,15 +2,22 @@ import { expect, test } from 'bun:test'
 import { recordEvent } from './events.ts'
 import { PageService } from './pages.ts'
 import { thresholdsFor } from './search.ts'
-import { collectStats, fillDays, fillMonths } from './stats.ts'
+import { collectStats, fillDays, fillMonths, type StatsScope } from './stats.ts'
 import { ME, testDatabase, testUser } from './testing.ts'
 
 const sql = await testDatabase()
 const { id: userId } = await testUser(sql)
 const pages = new PageService(sql, { normalize: text => text })
 
+/** The statistics of the admin, who owns every space in these tests. */
+const mine = async (): Promise<StatsScope> => ({
+  userId,
+  spaceIds: (await pages.listSpaces()).map(s => s.id),
+  admin: true,
+})
+
 test('statistics describe the wiki, the AI calls and poor searches', async () => {
-  const space = await pages.createSpace('Work')
+  const space = await pages.createSpace('Work', userId)
   const parent = await pages.createPage({ spaceId: space.id, title: 'Servers' }, ME)
   await pages.createPage(
     { parentId: parent.id, title: 'DNS', markdown: 'one two three four\n' },
@@ -55,7 +62,11 @@ test('statistics describe the wiki, the AI calls and poor searches', async () =>
     bestSimilarity: 0.85,
   })
 
-  const stats = await collectStats(sql, thresholdsFor('intfloat/multilingual-e5-small'))
+  const stats = await collectStats(
+    sql,
+    await mine(),
+    thresholdsFor('intfloat/multilingual-e5-small'),
+  )
   expect(stats.totals).toMatchObject({ spaces: 1, pages: 2, words: 4, files: 1, fileBytes: 3 })
   expect(stats.byActor).toEqual([
     { label: 'Claude', value: 3 },
@@ -64,7 +75,7 @@ test('statistics describe the wiki, the AI calls and poor searches', async () =>
   expect(stats.writeCalls).toBe(1)
   expect(stats.readCalls).toBe(3)
   expect(stats.poorQueries.map(q => q.query).sort()).toEqual(['tax', 'vpn'])
-  const otherModel = await collectStats(sql, null)
+  const otherModel = await collectStats(sql, await mine(), null)
   expect(otherModel.poorQueries.map(q => q.query).sort()).toEqual(['boiler', 'tax', 'vpn'])
   expect(stats.topQueries).toHaveLength(4)
   expect(stats.largest[0]?.path).toBe('work/servers/dns')
@@ -86,7 +97,7 @@ async function eventAt(ago: number, tool = 'get_page', actor = 'Claude', query?:
 
 test('all time without any AI calls has no points', async () => {
   await sql`DELETE FROM events`
-  const stats = await collectStats(sql, null, null)
+  const stats = await collectStats(sql, await mine(), null, null)
   expect(stats.days).toBeNull()
   expect(stats.calls).toEqual({ bucket: 'day', points: [] })
   expect(stats.byTool).toEqual([])
@@ -96,7 +107,7 @@ test('all time starts at the first AI call', async () => {
   await sql`DELETE FROM events`
   await eventAt(10 * DAY_MS)
   await eventAt(0)
-  const stats = await collectStats(sql, null, null)
+  const stats = await collectStats(sql, await mine(), null, null)
   expect(stats.calls.bucket).toBe('day')
   expect(stats.calls.points).toHaveLength(11)
   expect(stats.calls.points[0]?.value).toBe(1)
@@ -112,7 +123,7 @@ test('all time over years counts months, and the periods agree on old calls', as
   // The user searched before any AI did.
   await eventAt(4 * 365 * DAY_MS, 'search', 'admin', 'boiler')
 
-  const all = await collectStats(sql, null, null)
+  const all = await collectStats(sql, await mine(), null, null)
   expect(all.calls.bucket).toBe('month')
   expect(all.calls.points.length).toBeGreaterThanOrEqual(36)
   expect(all.calls.points.length).toBeLessThanOrEqual(38)
@@ -127,7 +138,7 @@ test('all time over years counts months, and the periods agree on old calls', as
   expect(all.writeCalls).toBe(1)
   expect(all.topQueries.map(q => q.query)).toEqual(['boiler'])
 
-  const year = await collectStats(sql, null, 365)
+  const year = await collectStats(sql, await mine(), null, 365)
   expect(year.days).toBe(365)
   expect(year.calls.bucket).toBe('day')
   expect(year.calls.points).toHaveLength(365)

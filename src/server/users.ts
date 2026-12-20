@@ -131,3 +131,9 @@ export async function ensureFirstAdmin(
     await tx`INSERT INTO users (username, password_hash, role) VALUES (${username}, ${hash}, 'admin')`
   })
 }
+
+/** Every user's id and name, for picking the members of a space. */
+export async function listUserNames(sql: Sql): Promise<Array<{ id: number; username: string }>> {
+  const rows = await sql`SELECT id, username FROM users ORDER BY lower(username)`
+  return rows.map(row => ({ id: Number(row.id), username: String(row.username) }))
+}

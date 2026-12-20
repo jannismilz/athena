@@ -105,7 +105,7 @@ export const api = {
 
   spaces: () => get<Space[]>('/spaces'),
   createSpace: (name: string) => request<Space>('POST', '/spaces', { name }),
-  updateSpace: (id: number, change: { name?: string; position?: number }) =>
+  updateSpace: (id: number, change: { name: string }) =>
     request<Space>('PATCH', `/spaces/${id}`, change),
   deleteSpace: (id: number) => request<unknown>('DELETE', `/spaces/${id}`),
   pages: (spaceId: number) => get<PageSummary[]>(`/spaces/${spaceId}/pages`),
