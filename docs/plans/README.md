@@ -19,6 +19,89 @@ problem, the decisions, the steps with file names, the tests and when it is done
 Work in this order, one commit (or pull request) per plan. Plan 4 also rebuilds the print view, which
 5 and 6 rely on. Plans 7 and 8 are independent of the others.
 
+## Export
+
+One plan, written 2026-12-20 against commit `5d9262e` on `v2`. **Do it first**, before the multi-user
+plans. It only touches the browser.
+
+| # | Plan | Needs | New dependencies | Migration |
+|---|---|---|---|---|
+| 11 | [Export a page as Markdown](11-export-markdown.md) | | | |
+
+## Multi-user
+
+Five more plans, written 2026-12-20 against commit `5d9262e` on `v2`. They turn the one-password wiki
+into one with users, and are one feature cut into steps that each leave a working app.
+
+| # | Plan | Needs | New dependencies | Migration |
+|---|---|---|---|---|
+| 12 | [Users and login](12-users-and-login.md) | | | in `001` |
+| 13 | [Space owners and members](13-space-access.md) | 12 | | in `001` |
+| 14 | [AI logins per user](14-ai-logins-per-user.md) | 12, 13 | | in `001` |
+| 15 | [Sharing a space, and reading without writing](15-sharing-and-read-only.md) | 13 | | |
+| 16 | [User dashboard](16-user-dashboard.md) | 12 to 15 | | |
+
+Work in this order, after plan 11. **A second user cannot exist before plan 16**, because only the dashboard creates
+one. Every step before it can therefore be deployed without anyone seeing more than they should. Plans
+13 to 15 test with users made by `createUser` directly.
+
+### Decisions for all five
+
+These were made with the owner of the project on 2026-12-20.
+
+- **Login is a username and a password. Nobody can register.** The first admin is created from
+  `ADMIN_USERNAME` and `ADMIN_PASSWORD` when the users table is empty. Every other user is created by an
+  admin in the dashboard.
+- **Two global roles: admin and member.** The only thing an admin can do that a member cannot is manage
+  users. **No role sees all spaces.**
+- **Two levels per space: read, and read and write.** A user who is not in a space does not know it
+  exists.
+- **Every user can create a space, and the user who created a space owns it.** Only the owner manages
+  its members, renames it, deletes it or hands it over. Owner is a column on the space, not a third
+  level.
+- **Each user connects their own AIs.** An AI can never do more than its user.
+- **Nothing is carried over.** v2 runs nowhere in production, so there is no existing data to hand to
+  anyone.
+
+### No data to carry over
+
+Because v2 is not deployed anywhere, these plans break the first rule below on purpose: they **edit
+`001_initial`** instead of appending migrations. That allows required columns (`spaces.owner_id`,
+`tokens.user_id`, `events.user_id`) without a step that adopts old rows, and no code for a wiki from
+before users existed.
+
+The cost: a database created before a plan does not get its changes, since `001_initial` is recorded as
+applied. After plans 12, 13 and 14, create the development database again
+(`docker compose down -v`, which deletes its pages). Test databases are created fresh on every run.
+
+Once v2 is deployed anywhere, this stops: append migrations again.
+
+### How it is built
+
+- A user's spaces become the same `Access` value that AI logins use since plan 7
+  (`src/shared/access.ts`). One guard, `GuardedWiki`, then checks people and AIs alike, and an AI's
+  access is the lower of its own and its user's.
+- Sessions stay stateless signed cookies. The key depends on the user's password hash, so a new
+  password or a deleted user ends the sessions without a session table.
+- No new dependency: passwords are hashed with `Bun.password`.
+
+### Assumptions to confirm
+
+Decided while writing the plans, not asked. Change them in the plan before starting it.
+
+| Assumption | Plan |
+|---|---|
+| Passwords need 12 characters, down from the 16 of the single wiki password | 12 |
+| Usernames cannot be changed | 12 |
+| `WIKI_PASSWORD` is dropped without a fallback, since v2 is not released | 12 |
+| A deleted user's statistics are deleted with them | 12 |
+| Statistics are per user: your spaces, your searches, your AIs | 13 |
+| Every logged-in user can list all usernames, to pick members | 13 |
+| An upload link works for any logged-in user | 13 |
+| An AI is named `Claude (jannis)` in the history | 14 |
+| A member can leave a space, and members can see who else is in it | 13, 15 |
+| Deleting a user who owns spaces makes the admin pick who takes them | 16 |
+
 ## Rules for every plan
 
 - **Migrations** are appended to `MIGRATIONS` in `src/server/db.ts` with the next free number. Never
