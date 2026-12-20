@@ -108,6 +108,11 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
         <Link href="/settings" aria-current={here === '/settings' ? 'page' : undefined}>
           Settings
         </Link>
+        {user.role === 'admin' && (
+          <Link href="/users" aria-current={here === '/users' ? 'page' : undefined}>
+            Users
+          </Link>
+        )}
       </div>
     </nav>
   )

@@ -1,7 +1,7 @@
 /**
  * Starts Athena for the browser tests on an empty database (see playwright.config.ts), with the
- * first admin and the users of USERS. Only the dashboard of plan 16 will create users in the
- * browser, so they are created here before the server answers.
+ * first admin and the users of USERS. They are created here, before the server answers, so tests
+ * other than users.e2e.ts need not go through the user dashboard first.
  */
 
 import postgres from 'postgres'

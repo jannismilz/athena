@@ -12,7 +12,7 @@ import { join, normalize, sep } from 'node:path'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { AccessError } from './access.ts'
-import { apiRoutes } from './api.ts'
+import { apiRoutes, userRoutes } from './api.ts'
 import { authRoutes } from './auth.ts'
 import { fileResponse } from './files.ts'
 import { errorMessage, log } from './log.ts'
@@ -83,6 +83,7 @@ export function buildApp(services: Services, options: { distDir?: string } = {})
 
   app.use('/api/*', auth.requireLogin())
   app.route('/api', apiRoutes(services))
+  app.route('/api', userRoutes(services))
   app.route('/api', searchRoutes(services))
   app.route('/api', statsRoutes(services))
   app.route('/api', aiAccessRoutes(services))

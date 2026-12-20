@@ -324,4 +324,22 @@ describe('allCommands', () => {
       ['space', 'DNS'],
     ])
   })
+
+  test('only an admin gets Users', () => {
+    const opened: unknown[] = []
+    const args = {
+      spaces: [work],
+      space: work,
+      canWrite: true,
+      page: null,
+      pageCommands: [],
+      actions: { ...actions, open: (path: string) => opened.push(path) },
+    }
+    expect(allCommands(args).map(c => c.title)).not.toContain('Users')
+    const users = allCommands({ ...args, admin: true }).find(c => c.id === 'go-users')!
+    expect(users.title).toBe('Users')
+    expect(matches(users, 'new user')).toBe(true)
+    users.run()
+    expect(opened).toEqual(['/users'])
+  })
 })

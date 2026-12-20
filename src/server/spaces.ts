@@ -8,7 +8,7 @@
  */
 
 import type { Access, Level } from '../shared/access.ts'
-import type { Sql } from './db.ts'
+import type { Sql, TransactionSql } from './db.ts'
 import { InvalidError, NotFoundError } from './pages.ts'
 
 export type MemberLevel = Exclude<Level, 'none'>
@@ -82,17 +82,27 @@ export async function removeMember(sql: Sql, spaceId: number, userId: number): P
 
 /** Hands a space over. The old owner stays as a member with write access. */
 export async function transferSpace(sql: Sql, spaceId: number, toUserId: number): Promise<void> {
-  await sql.begin(async tx => {
-    const [space] = await tx`SELECT owner_id FROM spaces WHERE id = ${spaceId} FOR UPDATE`
-    if (!space) throw new NotFoundError(`No space with id ${spaceId}.`)
-    if (space.owner_id === toUserId) return
-    const [user] = await tx`SELECT 1 FROM users WHERE id = ${toUserId}`
-    if (!user) throw new NotFoundError(`No user with id ${toUserId}.`)
-    await tx`UPDATE spaces SET owner_id = ${toUserId} WHERE id = ${spaceId}`
-    await tx`DELETE FROM space_members WHERE space_id = ${spaceId} AND user_id = ${toUserId}`
-    await tx`
-      INSERT INTO space_members (space_id, user_id, level) VALUES (${spaceId}, ${space.owner_id}, 'write')
-      ON CONFLICT (space_id, user_id) DO UPDATE SET level = 'write'
-    `
-  })
+  await sql.begin(tx => moveOwner(tx, spaceId, toUserId))
+}
+
+/**
+ * The work of transferSpace, inside a transaction the caller holds: deleting a
+ * user hands over all their spaces and deletes them in one.
+ */
+export async function moveOwner(
+  tx: TransactionSql,
+  spaceId: number,
+  toUserId: number,
+): Promise<void> {
+  const [space] = await tx`SELECT owner_id FROM spaces WHERE id = ${spaceId} FOR UPDATE`
+  if (!space) throw new NotFoundError(`No space with id ${spaceId}.`)
+  if (space.owner_id === toUserId) return
+  const [user] = await tx`SELECT 1 FROM users WHERE id = ${toUserId}`
+  if (!user) throw new NotFoundError(`No user with id ${toUserId}.`)
+  await tx`UPDATE spaces SET owner_id = ${toUserId} WHERE id = ${spaceId}`
+  await tx`DELETE FROM space_members WHERE space_id = ${spaceId} AND user_id = ${toUserId}`
+  await tx`
+    INSERT INTO space_members (space_id, user_id, level) VALUES (${spaceId}, ${space.owner_id}, 'write')
+    ON CONFLICT (space_id, user_id) DO UPDATE SET level = 'write'
+  `
 }

@@ -11,7 +11,7 @@ import { indexPending, syncModel } from './indexer.ts'
 import { type Page, PageService, type Space } from './pages.ts'
 import { setMember } from './spaces.ts'
 import { TEST_PASSWORD as PASSWORD, testDatabase, testUser } from './testing.ts'
-import type { UserRecord } from './users.ts'
+import { findUser, type UserRecord } from './users.ts'
 
 const ORIGIN = 'https://wiki.example.com'
 
@@ -266,7 +266,7 @@ test('statistics take a period of up to a year, or all time', async () => {
 
 describe('space access', () => {
   type Name = 'anna' | 'ben' | 'cara'
-  const users = {} as Record<Name | 'dora', UserRecord>
+  const users = {} as Record<Name | 'dora' | 'erik', UserRecord>
   const NAMES: Name[] = ['anna', 'ben', 'cara']
   const UNIQUE = 'zebrafinch'
   let open: Space
@@ -419,6 +419,32 @@ describe('space access', () => {
       anna: 200,
       ben: 200,
       cara: 200,
+    },
+    // The dashboard: anna is an admin, ben and cara are members.
+    'GET /api/users': { run: n => as(n, 'GET', '/api/users'), anna: 200, ben: 403, cara: 403 },
+    'POST /api/users': {
+      run: n =>
+        as(n, 'POST', '/api/users', {
+          username: `made-by-${n}`,
+          password: 'x'.repeat(20),
+          role: 'member',
+        }),
+      anna: 201,
+      ben: 403,
+      cara: 403,
+    },
+    'PATCH /api/users/:id': {
+      run: n => as(n, 'PATCH', `/api/users/${users.cara.id}`, { role: 'member' }),
+      anna: 200,
+      ben: 403,
+      cara: 403,
+    },
+    'DELETE /api/users/:id': {
+      run: async n =>
+        as(n, 'DELETE', `/api/users/${(await testUser(sql, `gone-${n}`, 'member')).id}`),
+      anna: 200,
+      ben: 403,
+      cara: 403,
     },
     'GET /api/resolve': {
       run: n => as(n, 'GET', `/api/resolve?path=${plan.path}`),
@@ -780,5 +806,115 @@ describe('space access', () => {
       ]),
     )
     expect(Object.keys(names[0]).sort()).toEqual(['id', 'username'])
+  })
+
+  test('every /api/users route needs a login', async () => {
+    const routes: Array<[string, string, unknown?]> = [
+      ['GET', '/api/users'],
+      ['POST', '/api/users', { username: 'sneaky', password: 'x'.repeat(20), role: 'admin' }],
+      ['PATCH', `/api/users/${users.cara.id}`, { role: 'admin' }],
+      ['DELETE', `/api/users/${users.cara.id}`],
+    ]
+    for (const [method, path, data] of routes) {
+      const response = await app.request(path, {
+        method,
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: data === undefined ? undefined : JSON.stringify(data),
+      })
+      expect({ method, path, status: response.status }).toEqual({ method, path, status: 401 })
+    }
+    expect(
+      (await read('anna', '/api/users')).some((u: { username: string }) => u.username === 'sneaky'),
+    ).toBe(false)
+    expect(
+      (await read('anna', '/api/users')).find((u: { id: number }) => u.id === users.cara.id).role,
+    ).toBe('member')
+  })
+
+  test('the user list has no password hash', async () => {
+    const response = await as('anna', 'GET', '/api/users')
+    const text = await response.text()
+    expect(text).not.toContain('argon2')
+    expect(text.toLowerCase()).not.toContain('password')
+    expect(text.toLowerCase()).not.toContain('hash')
+    const ben = JSON.parse(text).find((u: { id: number }) => u.id === users.ben.id)
+    expect(ben).toMatchObject({ username: 'ben', role: 'member' })
+  })
+
+  test('logging in with an unknown name creates nobody', async () => {
+    const before = (await read('anna', '/api/users')).length
+    const response = await app.request('/login', {
+      method: 'POST',
+      headers: {
+        origin: ORIGIN,
+        'content-type': 'application/x-www-form-urlencoded',
+        'x-forwarded-for': '192.0.2.77',
+      },
+      body: new URLSearchParams({ username: 'newcomer', password: 'x'.repeat(20) }).toString(),
+    })
+    expect(response.status).toBe(401)
+    expect((await read('anna', '/api/users')).length).toBe(before)
+    expect(
+      (await read('anna', '/api/users/names')).some(
+        (u: { username: string }) => u.username === 'newcomer',
+      ),
+    ).toBe(false)
+  })
+
+  test('an admin creates, changes and deletes a user who owns a space', async () => {
+    const created = await as('anna', 'POST', '/api/users', {
+      username: 'erik',
+      password: 'eriks first password',
+      role: 'member',
+    })
+    expect(created.status).toBe(201)
+    const erik = await created.json()
+    expect(Object.keys(erik).sort()).toEqual(['id', 'role', 'username'])
+    const taken = await as('anna', 'POST', '/api/users', {
+      username: 'ERIK',
+      password: 'x'.repeat(20),
+      role: 'member',
+    })
+    expect(taken.status).toBe(400)
+    expect((await taken.json()).error).toBe('A user named "ERIK" already exists.')
+
+    // erik logs in and makes a space of his own.
+    users.erik = (await findUser(sql, { id: erik.id }))!
+    const space = await (await as('erik', 'POST', '/api/spaces', { name: 'Eriks' })).json()
+    // A new password ends his session.
+    const changed = await as('anna', 'PATCH', `/api/users/${erik.id}`, {
+      password: 'eriks second password',
+    })
+    expect(changed.status).toBe(200)
+    expect((await as('erik', 'GET', '/api/session')).status).toBe(401)
+
+    const listed = (await read('anna', '/api/users')).find((u: { id: number }) => u.id === erik.id)
+    expect(listed.ownedSpaces).toBe(1)
+    const refused = await as('anna', 'DELETE', `/api/users/${erik.id}`)
+    expect(refused.status).toBe(400)
+    expect((await refused.json()).error).toBe('erik owns a space. Choose who takes them.')
+    const deleted = await as('anna', 'DELETE', `/api/users/${erik.id}`, {
+      transferTo: users.anna.id,
+    })
+    expect(deleted.status).toBe(200)
+    const annas = await read('anna', '/api/spaces')
+    expect(annas.find((s: Space & { owner: boolean }) => s.id === space.id)?.owner).toBe(true)
+  })
+
+  test('an admin cannot delete themselves, and their new password keeps them logged in', async () => {
+    const self = await as('anna', 'DELETE', `/api/users/${users.anna.id}`)
+    expect(self.status).toBe(400)
+    expect((await self.json()).error).toBe('You cannot delete yourself. Another admin has to.')
+
+    const response = await as('anna', 'PATCH', `/api/users/${users.anna.id}`, {
+      password: 'annas next long password',
+    })
+    expect(response.status).toBe(200)
+    const cookie = /athena_session=([^;]+)/.exec(response.headers.get('set-cookie') ?? '')?.[1]
+    expect(cookie).toBeString()
+    expect((await auth.verifySession(cookie))?.id).toBe(users.anna.id)
+    // The tests above mint anna's sessions from her record, so it is read again.
+    users.anna = (await findUser(sql, { id: users.anna.id }))!
+    expect((await as('anna', 'GET', '/api/session')).status).toBe(200)
   })
 })

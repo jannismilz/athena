@@ -87,6 +87,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
     page: openPage,
     pageCommands: pageCommands(canWrite),
     actions,
+    admin: user.role === 'admin',
   })
 
   const entries = paletteResults({

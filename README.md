@@ -116,6 +116,12 @@ Afterwards the history shows who wrote what, with a diff, and you can restore an
   <img src="design/screenshots/history-light.png" alt="The history of the Infrastructure page: a version by Claude, marked AI, with the added sentence in a diff, and the version you created.">
 </picture>
 
+**Adding people.** Nobody can sign up. An admin opens **Users** at the bottom of the sidebar (or
+types `>users` in the command palette), picks *New user* and enters a username, a first password
+and a role. Tell the new user their password yourself. They log in to an empty wiki and change
+it under **Settings → Session**. On the same page an admin can make someone an admin or a member,
+set a new password for someone who forgot theirs, and delete users.
+
 **Sharing a space.** Every space belongs to the user who created it. To share one, open the
 space menu at the top of the sidebar and pick *Members…* (or type `>members` in the command
 palette). Add someone from the list of users as *Read* or *Read and write*, change their level
@@ -163,7 +169,8 @@ docker compose up -d
    On first start TEI downloads the model, a few hundred MB. Saving and keyword search work
    right away, and search by meaning starts once the model is loaded.
 3. **Log in and create a space.** Open `PUBLIC_URL`, log in as `admin` with `ADMIN_PASSWORD`
-   and write your first page. Change the password under **Settings → Session**.
+   and write your first page. Change the password under **Settings → Session**. Accounts for
+   other people are made under **Users**, see [Day to day](#day-to-day).
 4. **Connect your assistant.** See the next section.
 
 No container publishes a port. To try it locally, add a temporary mapping to the `wiki`
@@ -532,7 +539,7 @@ with the dump; if you skip it, the indexer rebuilds it.
 
 - Everyone logs in with a username and a password. Nobody can register: the first admin comes
   from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and Athena refuses to start without a user and
-  without a password of 12 characters or more. Every change in the history carries the username
+  without a password of 12 characters or more. Every other account is made by an admin. Every change in the history carries the username
   of who made it, and usernames cannot change.
 - Passwords are stored as argon2id hashes. A wrong username and a wrong password give the same
   answer in the same time, so the login does not tell which names exist.
@@ -551,6 +558,19 @@ with the dump; if you skip it, the indexer rebuilds it.
   `docker compose exec wiki bun run reset-password admin`, or `bun run reset-password <username>`
   with `DATABASE_URL` set outside Docker.
 - The server accepts writes from browsers only from its own origin.
+
+**What an admin can do**
+
+- There is no registration. Every account after the first admin is created by an admin under
+  **Users**, and `POST /login` with an unknown name creates nothing.
+- An admin creates users, makes them admins or members, sets a new password for them, which
+  ends their sessions, and deletes them. Nothing else: an admin sees no space, page or AI login of
+  another user, only how many spaces each one owns.
+- There is always at least one admin. The last one cannot be made a member or deleted, and
+  nobody can delete themselves: another admin has to.
+- Deleting a user ends their sessions and removes their AI logins, their memberships and their
+  statistics. Their name stays in the page history. If they own spaces, the admin picks who takes
+  them over in the same step. The admin sees how many spaces, not which.
 
 **What a user can reach**
 

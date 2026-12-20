@@ -336,6 +336,13 @@ const VIEWS: { name: string; open: (page: Page, width: number) => Promise<void> 
     },
   },
   {
+    name: 'users',
+    open: async page => {
+      await page.goto(`${BASE}/users`)
+      await page.locator('.list-row').first().waitFor()
+    },
+  },
+  {
     name: 'stats',
     open: async page => {
       await page.goto(`${BASE}/stats`)

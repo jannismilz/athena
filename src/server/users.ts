@@ -6,9 +6,10 @@
  * would split one person in two.
  */
 
-import { MIN_PASSWORD_LENGTH } from '../shared/users.ts'
-import { MIGRATION_LOCK_ID, type Sql } from './db.ts'
-import { type Actor, InvalidError } from './pages.ts'
+import { MIN_PASSWORD_LENGTH, USERNAME_PATTERN, USERNAME_RULE } from '../shared/users.ts'
+import { MIGRATION_LOCK_ID, type Sql, type TransactionSql } from './db.ts'
+import { type Actor, InvalidError, NotFoundError } from './pages.ts'
+import { moveOwner } from './spaces.ts'
 
 export type Role = 'admin' | 'member'
 export type User = { id: number; username: string; role: Role }
@@ -17,16 +18,9 @@ export type UserRecord = User & { passwordHash: string }
 
 export { MIN_PASSWORD_LENGTH }
 
-/** No spaces or brackets, so an AI named `Claude (jannis)` can never be taken for a user. */
-const USERNAME = /^[a-zA-Z0-9._-]{2,32}$/
-
 export function cleanUsername(raw: string): string {
   const name = raw.trim()
-  if (!USERNAME.test(name)) {
-    throw new InvalidError(
-      'A username has 2 to 32 characters: letters a to z, digits, dot, underscore and hyphen.',
-    )
-  }
+  if (!USERNAME_PATTERN.test(name)) throw new InvalidError(USERNAME_RULE)
   return name
 }
 
@@ -136,4 +130,100 @@ export async function ensureFirstAdmin(
 export async function listUserNames(sql: Sql): Promise<Array<{ id: number; username: string }>> {
   const rows = await sql`SELECT id, username FROM users ORDER BY lower(username)`
   return rows.map(row => ({ id: Number(row.id), username: String(row.username) }))
+}
+
+// ── The dashboard ───────────────────────────────────────────────────────────
+
+/** A user as the admin's list shows them. */
+export type UserRow = User & { createdAt: string; lastLoginAt: string | null; ownedSpaces: number }
+
+const iso = (value: unknown): string => new Date(value as string).toISOString()
+
+/** Every user, without the password hash: the query does not even read it. */
+export async function listUsers(sql: Sql): Promise<UserRow[]> {
+  const rows = await sql`
+    SELECT u.id, u.username, u.role, u.created_at, u.last_login_at,
+           (SELECT count(*)::int FROM spaces s WHERE s.owner_id = u.id) AS owned_spaces
+    FROM users u ORDER BY lower(u.username)
+  `
+  return rows.map(row => ({
+    id: Number(row.id),
+    username: String(row.username),
+    role: row.role as Role,
+    createdAt: iso(row.created_at),
+    lastLoginAt: row.last_login_at ? iso(row.last_login_at) : null,
+    ownedSpaces: Number(row.owned_spaces),
+  }))
+}
+
+const LAST_ADMIN = 'Athena needs at least one admin.'
+
+/**
+ * Refuses when taking `userId` out of the admins would leave none. Locks every
+ * admin row first, so two admins demoting or deleting each other at the same
+ * moment cannot both succeed: the second one waits, then counts again.
+ */
+async function keepAnAdmin(tx: TransactionSql, userId: number): Promise<void> {
+  const admins = await tx`SELECT id FROM users WHERE role = 'admin' FOR UPDATE`
+  if (admins.some(a => Number(a.id) === userId) && admins.length <= 1) {
+    throw new InvalidError(LAST_ADMIN)
+  }
+}
+
+/** A new role, a new password, or both. A new password ends the user's sessions. */
+export async function updateUser(
+  sql: Sql,
+  id: number,
+  change: { role?: Role; password?: string },
+): Promise<User> {
+  // Hashed before the transaction, so the admins stay locked only for the update.
+  const hash =
+    change.password === undefined ? null : await hashPassword(checkPassword(change.password))
+  return sql.begin(async tx => {
+    if (change.role === 'member') await keepAnAdmin(tx, id)
+    const [row] = await tx`
+      UPDATE users SET
+        role = coalesce(${change.role ?? null}::text, role),
+        password_hash = coalesce(${hash}::text, password_hash)
+      WHERE id = ${id}
+      RETURNING id, username, role, password_hash
+    `
+    if (!row) throw new NotFoundError(`No user with id ${id}.`)
+    return publicUser(toRecord(row))
+  })
+}
+
+/**
+ * Deletes a user. Hands the spaces they own to `transferTo` first, all in one
+ * transaction, and fails if they own any and nobody is given. Their memberships,
+ * AI logins and statistics go with them; their name stays in the history, which
+ * stores it as text.
+ */
+export async function deleteUser(
+  sql: Sql,
+  id: number,
+  options: { actingUserId: number; transferTo?: number },
+): Promise<void> {
+  if (id === options.actingUserId) {
+    throw new InvalidError('You cannot delete yourself. Another admin has to.')
+  }
+  await sql.begin(async tx => {
+    await keepAnAdmin(tx, id)
+    const [user] = await tx`SELECT username FROM users WHERE id = ${id} FOR UPDATE`
+    if (!user) throw new NotFoundError(`No user with id ${id}.`)
+    const owned = await tx`SELECT id FROM spaces WHERE owner_id = ${id} ORDER BY id FOR UPDATE`
+    if (owned.length) {
+      const { transferTo } = options
+      const spaces = owned.length === 1 ? 'a space' : `${owned.length} spaces`
+      if (transferTo === undefined) {
+        throw new InvalidError(`${user.username} owns ${spaces}. Choose who takes them.`)
+      }
+      if (transferTo === id) {
+        throw new InvalidError(`${user.username} cannot take their own spaces.`)
+      }
+      for (const space of owned) await moveOwner(tx, Number(space.id), transferTo)
+    }
+    // space_members, tokens, oauth_clients (with their tokens) and events follow by cascade.
+    await tx`DELETE FROM users WHERE id = ${id}`
+  })
 }

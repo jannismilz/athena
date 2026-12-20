@@ -17,7 +17,7 @@ import type { SearchHit } from '../server/search.ts'
 import type { Member, MemberLevel, SpaceMembers } from '../server/spaces.ts'
 import type { Stats } from '../server/stats.ts'
 import type { NamedToken } from '../server/tokens.ts'
-import type { User } from '../server/users.ts'
+import type { Role, User, UserRow } from '../server/users.ts'
 import type { Access } from '../shared/access.ts'
 
 /** A space with what you can do there: your level, and whether you own it. */
@@ -31,11 +31,13 @@ export type {
   Page,
   PageSummary,
   Resolved,
+  Role,
   SearchHit,
   SpaceMembers,
   Stats,
   TrashItem,
   User,
+  UserRow,
   Version,
   VersionSummary,
 }
@@ -127,6 +129,16 @@ export const api = {
   transferSpace: (spaceId: number, userId: number) =>
     request<SpaceMembers>('POST', `/spaces/${spaceId}/owner`, { userId }),
   userNames: () => get<Array<{ id: number; username: string }>>('/users/names'),
+
+  /** The user dashboard: admins only. */
+  users: () => get<UserRow[]>('/users'),
+  createUser: (input: { username: string; password: string; role: Role }) =>
+    request<User>('POST', '/users', input),
+  updateUser: (id: number, change: { role?: Role; password?: string }) =>
+    request<User>('PATCH', `/users/${id}`, change),
+  /** `transferTo` takes the spaces the user owns. */
+  deleteUser: (id: number, transferTo?: number) =>
+    request<unknown>('DELETE', `/users/${id}`, { transferTo }),
 
   resolve: (path: string, signal?: AbortSignal) =>
     get<Resolved>(`/resolve?path=${encodeURIComponent(path)}`, signal),

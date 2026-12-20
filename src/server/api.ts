@@ -13,7 +13,17 @@ import { MAX_FILE_BYTES, saveFile } from './files.ts'
 import { InvalidError, type Space } from './pages.ts'
 import type { Services } from './services.ts'
 import { listMembers, removeMember, setMember, transferSpace } from './spaces.ts'
-import { actorOf, checkPassword, findUser, listUserNames, setPassword } from './users.ts'
+import {
+  actorOf,
+  checkPassword,
+  createUser,
+  deleteUser,
+  findUser,
+  listUserNames,
+  listUsers,
+  setPassword,
+  updateUser,
+} from './users.ts'
 
 const id = (value: string): number => {
   const n = Number(value)
@@ -21,10 +31,21 @@ const id = (value: string): number => {
   return n
 }
 
-async function body<T extends z.ZodType>(request: Request, schema: T): Promise<z.infer<T>> {
-  const json = await request.json().catch(() => {
-    throw new InvalidError('The request body must be JSON.')
-  })
+/** The JSON body, checked against `schema`. With `optional`, an empty body counts as `{}`. */
+async function body<T extends z.ZodType>(
+  request: Request,
+  schema: T,
+  options: { optional?: boolean } = {},
+): Promise<z.infer<T>> {
+  const text = await request.text()
+  let json: unknown = {}
+  if (text.trim() || !options.optional) {
+    try {
+      json = JSON.parse(text)
+    } catch {
+      throw new InvalidError('The request body must be JSON.')
+    }
+  }
   const result = schema.safeParse(json)
   if (!result.success) {
     throw new InvalidError(
@@ -154,7 +175,10 @@ export function apiRoutes(services: Services): Hono<Env> {
     return c.json(await listMembers(sql, space.id))
   })
 
-  /** Every user's name, for picking members. It tells who has an account, nothing else. */
+  /**
+   * Every user's name, for picking members. It tells who has an account, nothing
+   * else. Open to every user, unlike the rest of /users in userRoutes below.
+   */
   app.get('/users/names', async c => c.json(await listUserNames(sql)))
 
   // ── Pages ───────────────────────────────────────────────────────────────
@@ -267,6 +291,53 @@ export function apiRoutes(services: Services): Hono<Env> {
     if (!(file instanceof File)) throw new InvalidError('Send the upload as the field "file".')
     const data = new Uint8Array(await file.arrayBuffer())
     return c.json(await saveFile(sql, { name: file.name, data }), 201)
+  })
+
+  return app
+}
+
+/**
+ * The user dashboard: only for admins, and the only way to get an account.
+ * Mounted after apiRoutes, so GET /users/names stays open to everyone.
+ */
+export function userRoutes(services: Services): Hono<Env> {
+  const { sql, auth } = services
+  const app = new Hono<Env>()
+  const admin = auth.requireAdmin()
+  const role = z.enum(['admin', 'member'])
+
+  app.get('/users', admin, async c => c.json(await listUsers(sql)))
+
+  app.post('/users', admin, async c => {
+    const input = await body(
+      c.req.raw,
+      z.object({ username: z.string(), password: z.string(), role }),
+    )
+    return c.json(await createUser(sql, input), 201)
+  })
+
+  /** A new password ends the user's sessions. Your own, here, gets a fresh one. */
+  app.patch('/users/:id', admin, async c => {
+    const change = await body(
+      c.req.raw,
+      z.object({ role: role.optional(), password: z.string().optional() }),
+    )
+    const userId = id(c.req.param('id'))
+    const user = await updateUser(sql, userId, change)
+    if (change.password !== undefined && userId === c.var.user.id) {
+      const fresh = await findUser(sql, { id: userId })
+      if (fresh) auth.startSession(c, fresh)
+    }
+    return c.json(user)
+  })
+
+  /** `{ transferTo }` names who takes the spaces the user owns. The body may be empty. */
+  app.delete('/users/:id', admin, async c => {
+    const { transferTo } = await body(c.req.raw, z.object({ transferTo: optionalId }), {
+      optional: true,
+    })
+    await deleteUser(sql, id(c.req.param('id')), { actingUserId: c.var.user.id, transferTo })
+    return c.json({ ok: true })
   })
 
   return app

@@ -153,7 +153,7 @@ export type AppActions = {
   newPage: (target: { spaceId: number; parentId: number | null }, title?: string) => unknown
   newSpace: (name?: string) => unknown
   openSpace: (space: Space) => unknown
-  open: (path: '/trash' | '/stats' | '/settings') => unknown
+  open: (path: '/trash' | '/stats' | '/settings' | '/users') => unknown
   members: (space: Space) => unknown
   renameSpace: (space: Space) => unknown
   deleteSpace: (space: Space) => unknown
@@ -174,6 +174,7 @@ export function allCommands({
   page,
   pageCommands,
   actions,
+  admin = false,
 }: {
   spaces: Space[]
   /** The current space: the one the sidebar shows. */
@@ -184,6 +185,8 @@ export function allCommands({
   page: PageSummary | null
   pageCommands: Command[]
   actions: AppActions
+  /** You are an admin, and get the Users page. */
+  admin?: boolean
 }): Command[] {
   const create: Command[] = []
   if (space && canWrite) {
@@ -265,6 +268,17 @@ export function allCommands({
       keywords: 'go open preferences tokens ai',
       run: () => actions.open('/settings'),
     },
+    ...(admin
+      ? [
+          {
+            id: 'go-users',
+            group: 'Go to' as const,
+            title: 'Users',
+            keywords: 'go open people accounts admin password new user',
+            run: () => actions.open('/users'),
+          },
+        ]
+      : []),
   ]
 
   const spaceCommands: Command[] = []

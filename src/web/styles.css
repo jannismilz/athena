@@ -736,6 +736,10 @@ button.tree-toggle:hover {
   color: var(--text);
   font-size: var(--text-md);
 }
+.field-hint {
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
 .actions {
   display: flex;
   justify-content: flex-end;

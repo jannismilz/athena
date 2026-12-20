@@ -228,6 +228,20 @@ export class Auth {
       return c.redirect(`/login?next=${encodeURIComponent(target)}`, 302)
     }
   }
+
+  /**
+   * For the user dashboard: 401 without a login, 403 for a member. The role is
+   * read with the user on every request, so a demoted admin loses it at once.
+   */
+  requireAdmin(): MiddlewareHandler<Env> {
+    return async (c, next) => {
+      const user = c.get('user') ?? (await this.user(c))
+      if (!user) return c.json({ error: 'Not logged in.' }, 401)
+      if (user.role !== 'admin') return c.json({ error: 'Only an admin can manage users.' }, 403)
+      c.set('user', user)
+      return next()
+    }
+  }
 }
 
 /** Only local paths, so the login cannot be used to send you elsewhere. */

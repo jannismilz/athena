@@ -8,6 +8,7 @@
 import postgres from 'postgres'
 
 export type Sql = postgres.Sql
+export type TransactionSql = postgres.TransactionSql
 
 export function connect(url: string, max = 10): Sql {
   return postgres(url, { max, onnotice: () => {} })

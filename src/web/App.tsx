@@ -22,6 +22,7 @@ import { Sidebar } from './Sidebar.tsx'
 import { Stats } from './Stats.tsx'
 import { createSpace } from './spaceActions.ts'
 import { Trash } from './Trash.tsx'
+import { Users } from './Users.tsx'
 import { UiHost } from './ui.tsx'
 import {
   canWriteIn,
@@ -182,6 +183,8 @@ export function App() {
   else if (location.path === '/trash') content = <Trash />
   else if (location.path === '/stats') content = <Stats />
   else if (location.path === '/settings') content = <Settings />
+  // A member gets the same answer as for any address that leads nowhere.
+  else if (location.path === '/users' && workspace.user.role === 'admin') content = <Users />
   else content = <NotFound />
 
   return (
