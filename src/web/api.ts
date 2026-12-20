@@ -16,6 +16,7 @@ import type {
 import type { SearchHit } from '../server/search.ts'
 import type { Stats } from '../server/stats.ts'
 import type { NamedToken } from '../server/tokens.ts'
+import type { User } from '../server/users.ts'
 import type { Access } from '../shared/access.ts'
 
 export type {
@@ -28,6 +29,7 @@ export type {
   Space,
   Stats,
   TrashItem,
+  User,
   Version,
   VersionSummary,
 }
@@ -96,6 +98,11 @@ export type AiLoginInput = { name: string; access: Access }
 export type UploadedFile = { id: string; name: string; mime: string; size: number; url: string }
 
 export const api = {
+  session: () => get<{ user: User }>('/session'),
+  /** Ends your other sessions; this browser gets a new one. */
+  changePassword: (current: string, next: string) =>
+    request<{ ok: true }>('POST', '/session/password', { current, next }),
+
   spaces: () => get<Space[]>('/spaces'),
   createSpace: (name: string) => request<Space>('POST', '/spaces', { name }),
   updateSpace: (id: number, change: { name?: string; position?: number }) =>

@@ -5,9 +5,11 @@
 
 import { Hono } from 'hono'
 import { z } from 'zod'
+import type { Auth, Env } from './auth.ts'
 import type { Sql } from './db.ts'
 import { MAX_FILE_BYTES, saveFile } from './files.ts'
-import { InvalidError, OWNER, type PageService } from './pages.ts'
+import { InvalidError, type PageService } from './pages.ts'
+import { actorOf, checkPassword, findUser, setPassword } from './users.ts'
 
 const id = (value: string): number => {
   const n = Number(value)
@@ -30,10 +32,36 @@ async function body<T extends z.ZodType>(request: Request, schema: T): Promise<z
 
 const optionalId = z.number().int().positive().optional()
 
-export function apiRoutes(sql: Sql, pages: PageService): Hono {
-  const app = new Hono()
+export function apiRoutes(sql: Sql, pages: PageService, auth: Auth): Hono<Env> {
+  const app = new Hono<Env>()
 
-  app.get('/session', c => c.json({ ok: true }))
+  // ── Who you are ─────────────────────────────────────────────────────────
+
+  app.get('/session', c => c.json({ user: c.var.user }))
+
+  /**
+   * Asks for the current password, behind the login's rate limiter. The new
+   * password ends every session of the user, so this browser gets a new one.
+   */
+  app.post('/session/password', async c => {
+    const { current, next } = await body(
+      c.req.raw,
+      z.object({ current: z.string(), next: z.string() }),
+    )
+    checkPassword(next)
+    const result = await auth.confirm(auth.clientIp(c), c.var.user.id, current)
+    if (!result.ok) {
+      if (result.retryAfter !== null) {
+        c.header('retry-after', String(result.retryAfter))
+        return c.json({ error: 'Too many wrong passwords. Try again later.' }, 429)
+      }
+      throw new InvalidError('Your current password is wrong.')
+    }
+    await setPassword(sql, c.var.user.id, next)
+    const fresh = await findUser(sql, { id: c.var.user.id })
+    if (fresh) auth.startSession(c, fresh)
+    return c.json({ ok: true })
+  })
 
   // ── Spaces ──────────────────────────────────────────────────────────────
 
@@ -81,7 +109,7 @@ export function apiRoutes(sql: Sql, pages: PageService): Hono {
         position: z.number().int().min(0).optional(),
       }),
     )
-    return c.json(await pages.createPage(input, OWNER), 201)
+    return c.json(await pages.createPage(input, actorOf(c.var.user)), 201)
   })
 
   /** Answers 409 with the current page when it changed since `baseRev`. */
@@ -95,7 +123,7 @@ export function apiRoutes(sql: Sql, pages: PageService): Hono {
         updateSlug: z.boolean().optional(),
       }),
     )
-    return c.json(await pages.savePage(id(c.req.param('id')), change, OWNER))
+    return c.json(await pages.savePage(id(c.req.param('id')), change, actorOf(c.var.user)))
   })
 
   app.post('/pages/:id/move', async c => {
@@ -124,7 +152,7 @@ export function apiRoutes(sql: Sql, pages: PageService): Hono {
     const page = await pages.restoreVersion(
       id(c.req.param('id')),
       id(c.req.param('version')),
-      OWNER,
+      actorOf(c.var.user),
     )
     return c.json(page)
   })

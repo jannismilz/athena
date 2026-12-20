@@ -746,7 +746,7 @@ pre .comment { color: var(--code-comment); font-style: italic; }
 </svg>
 <!-- architecture:end -->
           </div>
-          <figcaption>Your password and database credentials never leave the server.</figcaption>
+          <figcaption>Passwords and database credentials never leave the server.</figcaption>
         </figure>
 
         <div class="block">
@@ -850,7 +850,7 @@ pre .comment { color: var(--code-comment); font-style: italic; }
 git clone https://github.com/jannismilz/athena.git
 cd athena
 cp .env.example .env
-<span class="comment"># set PUBLIC_URL, WIKI_PASSWORD and POSTGRES_PASSWORD</span>
+<span class="comment"># set PUBLIC_URL, ADMIN_PASSWORD and POSTGRES_PASSWORD</span>
 docker compose up -d</pre>
         </div>
 
@@ -859,7 +859,8 @@ docker compose up -d</pre>
             <div>
               <h3>Fill in three values</h3>
               <p>Copy <code>.env.example</code> to <code>.env</code> and set <code>PUBLIC_URL</code>,
-                 <code>WIKI_PASSWORD</code> (16 characters or more) and <code>POSTGRES_PASSWORD</code>.</p>
+                 <code>ADMIN_PASSWORD</code> (12 characters or more) and <code>POSTGRES_PASSWORD</code>.
+                 The first start creates the admin.</p>
             </div>
           </li>
           <li>
@@ -872,8 +873,8 @@ docker compose up -d</pre>
           <li>
             <div>
               <h3>Log in and create a space</h3>
-              <p>Open <code>PUBLIC_URL</code>, log in with <code>WIKI_PASSWORD</code> and write
-                 your first page.</p>
+              <p>Open <code>PUBLIC_URL</code>, log in as <code>admin</code> with
+                 <code>ADMIN_PASSWORD</code> and write your first page.</p>
             </div>
           </li>
           <li>

@@ -1,11 +1,19 @@
 import { expect, type Page } from '@playwright/test'
 
-export const PASSWORD = process.env.E2E_PASSWORD ?? 'e2e-password-1234567'
+/** The first admin, as playwright.config.ts creates them. */
+export const ADMIN = {
+  username: process.env.E2E_USERNAME ?? 'admin',
+  password: process.env.E2E_PASSWORD ?? 'e2e-password-1234567',
+}
 
-/** Logs in through the real login page. */
-export async function login(page: Page, next = '/'): Promise<void> {
-  await page.goto(`/login?next=${encodeURIComponent(next)}`)
-  await page.locator('input[name=password]').fill(PASSWORD)
+/** Logs in through the real login page, as the first admin unless told otherwise. */
+export async function login(
+  page: Page,
+  { username, password, next }: { username?: string; password?: string; next?: string } = {},
+): Promise<void> {
+  await page.goto(`/login?next=${encodeURIComponent(next ?? '/')}`)
+  await page.getByLabel('Username').fill(username ?? ADMIN.username)
+  await page.getByLabel('Password').fill(password ?? ADMIN.password)
   await page.getByRole('button', { name: /log in/i }).click()
   await expect(page).not.toHaveURL(/\/login/)
 }

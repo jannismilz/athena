@@ -18,7 +18,8 @@
     "test": "bun test",
     "e2e": "playwright test",
     "tokens": "bun scripts/tokens.ts",
-    "screenshots": "bun scripts/screenshots.ts"
+    "screenshots": "bun scripts/screenshots.ts",
+    "reset-password": "bun scripts/reset-password.ts"
   },
   "dependencies": {
     "@hono/mcp": "^0.4.0",

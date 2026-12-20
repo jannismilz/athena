@@ -27,6 +27,8 @@ RUN apk add --no-cache tini tzdata \
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --chown=athena:athena package.json tsconfig.json ./
 COPY --chown=athena:athena src ./src
+# For a locked-out admin: docker compose exec wiki bun run reset-password <username>
+COPY --chown=athena:athena scripts/reset-password.ts ./scripts/
 COPY --chown=athena:athena --from=web /app/dist ./dist
 ENV NODE_ENV=production PORT=3000
 USER athena

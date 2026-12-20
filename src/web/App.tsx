@@ -1,7 +1,15 @@
 /** The app shell: sidebar, routes and the data every view shares. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, api, errorText, type PageSummary, type Resolved, type Space } from './api.ts'
+import {
+  ApiError,
+  api,
+  errorText,
+  type PageSummary,
+  type Resolved,
+  type Space,
+  type User,
+} from './api.ts'
 import { History } from './History.tsx'
 import { createPage } from './PageTree.tsx'
 import { PageView } from './PageView.tsx'
@@ -20,6 +28,7 @@ const SPACE_KEY = 'athena.space'
 
 export function App() {
   const location = useLocation()
+  const [user, setUser] = useState<User | null>(null)
   const [spaces, setSpaces] = useState<Space[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [pages, setPages] = useState<{ spaceId: number; list: PageSummary[] } | null>(null)
@@ -35,9 +44,21 @@ export function App() {
       setLoadError(errorText(error))
     }
   }, [])
+  // Who you are, loaded with the spaces. A username cannot change, so once is enough.
+  const loadUser = useCallback(async () => {
+    try {
+      setUser((await api.session()).user)
+    } catch (error) {
+      setLoadError(errorText(error))
+    }
+  }, [])
+  const boot = useCallback(
+    () => Promise.all([loadUser(), reloadSpaces()]).then(() => {}),
+    [loadUser, reloadSpaces],
+  )
   useEffect(() => {
-    void reloadSpaces()
-  }, [reloadSpaces])
+    void boot()
+  }, [boot])
 
   // The sidebar shows the space of the open page, or the one you used last.
   const routeSlug = pathFromHref(location.path)?.split('/')[0]
@@ -95,17 +116,19 @@ export function App() {
 
   const openPalette = useCallback(() => setPaletteOpen(true), [])
 
-  const workspace = useMemo<Workspace>(
-    () => ({
-      spaces: spaces ?? [],
-      space,
-      pages: pages && pages.spaceId === space?.id ? pages.list : [],
-      reloadSpaces,
-      reloadPages,
-      patchPage,
-      openPalette,
-    }),
-    [spaces, space, pages, reloadSpaces, reloadPages, patchPage, openPalette],
+  const workspace = useMemo<Workspace | null>(
+    () =>
+      user && {
+        user,
+        spaces: spaces ?? [],
+        space,
+        pages: pages && pages.spaceId === space?.id ? pages.list : [],
+        reloadSpaces,
+        reloadPages,
+        patchPage,
+        openPalette,
+      },
+    [user, spaces, space, pages, reloadSpaces, reloadPages, patchPage, openPalette],
   )
 
   useEffect(() => {
@@ -128,12 +151,8 @@ export function App() {
   const view = location.query.get('view')
   const pagePath = pathFromHref(location.path)
 
-  if (spaces === null) {
-    return loadError ? (
-      <FullError message={loadError} retry={reloadSpaces} />
-    ) : (
-      <div className="boot" />
-    )
+  if (spaces === null || workspace === null) {
+    return loadError ? <FullError message={loadError} retry={boot} /> : <div className="boot" />
   }
 
   if (pagePath && view === 'print') {

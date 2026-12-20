@@ -7,7 +7,8 @@
  *                     (default postgres://athena:test@127.0.0.1:55432/athena_e2e;
  *                     the user needs CREATEDB, and Postgres needs pgvector)
  *   E2E_PORT          port of the test server (default 3210)
- *   E2E_PASSWORD      the wiki password for the run (default e2e-password-1234567)
+ *   E2E_USERNAME      the first admin of the run (default admin)
+ *   E2E_PASSWORD      their password (default e2e-password-1234567)
  *
  * The test files are *.e2e.ts, so `bun test` does not pick them up.
  */
@@ -36,7 +37,8 @@ export default defineConfig({
         process.env.E2E_DATABASE_URL ?? 'postgres://athena:test@127.0.0.1:55432/athena_e2e',
       PORT: String(port),
       PUBLIC_URL: baseURL,
-      WIKI_PASSWORD: process.env.E2E_PASSWORD ?? 'e2e-password-1234567',
+      ADMIN_USERNAME: process.env.E2E_USERNAME ?? 'admin',
+      ADMIN_PASSWORD: process.env.E2E_PASSWORD ?? 'e2e-password-1234567',
       // Nothing listens here: search falls back to keywords, as when TEI is down.
       EMBEDDINGS_URL: 'http://127.0.0.1:9',
       TRUST_PROXY: '0',

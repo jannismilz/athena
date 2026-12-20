@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { api, login } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
-  await login(page, '/settings')
+  await login(page, { next: '/settings' })
 })
 
 type Token = {
@@ -56,11 +56,13 @@ test('a token with Read as the default and one exception, edited after a reload'
 })
 
 test('an error stays in the dialog, which stays open', async ({ page }) => {
+  const name = `Taken ${Date.now()}`
+  await api(page, 'POST', '/ai/tokens', { name })
   await page.getByRole('button', { name: 'New token' }).click()
   const dialog = page.getByRole('dialog', { name: 'New token' })
-  await dialog.getByLabel(/^Name/).fill('You')
+  await dialog.getByLabel(/^Name/).fill(name)
   await dialog.getByRole('button', { name: 'Create' }).click()
-  await expect(dialog.getByRole('alert')).toContainText('reserved for you')
+  await expect(dialog.getByRole('alert')).toContainText('already exists')
   await expect(dialog).toBeVisible()
 })
 

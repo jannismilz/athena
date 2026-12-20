@@ -89,6 +89,8 @@ export type ToolContext = {
   search: (query: string, limit: number) => Promise<SearchResult>
   wiki: GuardedWiki
   actor: Actor
+  /** The user whose statistics the calls count in. */
+  userId: number
 }
 
 /** What a tool adds to its activity log row. */
@@ -108,7 +110,7 @@ const OVERWRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: f
 
 export function registerTools(
   server: McpServer,
-  { config, sql, search, wiki, actor }: ToolContext,
+  { config, sql, search, wiki, actor, userId }: ToolContext,
 ): void {
   /**
    * Register one tool. Handlers return plain data and may throw; this turns
@@ -135,6 +137,7 @@ export function registerTools(
       if (typeof path === 'string') event.pagePath = path
       const finish = (ok: boolean, error?: string) =>
         recordEvent(sql, {
+          userId,
           actor: actor.name,
           tool: name,
           ...event,

@@ -24,7 +24,7 @@ import { checkAccess, cleanAiName, readAccess } from './access.ts'
 import { SESSION_COOKIE, secretsEqual } from './auth.ts'
 import type { Sql } from './db.ts'
 import { escapeHtml, htmlResponse, renderPage } from './html.ts'
-import { InvalidError, NotFoundError, OWNER, type Space } from './pages.ts'
+import { InvalidError, NotFoundError, type Space } from './pages.ts'
 import type { Services } from './services.ts'
 import { type AiLogin, hashSecret, randomSecret, touch } from './tokens.ts'
 
@@ -101,9 +101,7 @@ export function actorFromClient(metadata: Partial<ClientMetadata>): string {
   const uris = (metadata.redirect_uris ?? []).filter(uri => URL.canParse(uri)).map(u => new URL(u))
   const known = KNOWN.find(k => uris.length > 0 && uris.every(k.matches))
   if (known) return known.name
-  let declared = metadata.client_name?.replace(/\s+/g, ' ').trim().slice(0, 60) || 'AI'
-  // The history must never show an AI as you.
-  if (declared.toLowerCase() === OWNER.name.toLowerCase()) declared = 'AI'
+  const declared = metadata.client_name?.replace(/\s+/g, ' ').trim().slice(0, 60) || 'AI'
   const first = uris[0]
   if (!first) return declared
   const where = first.protocol.startsWith('http') ? first.hostname : first.protocol.slice(0, -1)
@@ -583,7 +581,7 @@ export function oauthRoutes(services: Services): Hono {
 
     // Before any redirect to the client: otherwise anyone could register a client
     // and use this server to bounce visitors to an address of their choice.
-    if (!auth.isLoggedIn(c)) {
+    if (!(await auth.user(c))) {
       const back = c.req.path + new URL(c.req.url).search
       return c.redirect(`/login?next=${encodeURIComponent(back)}`, 302)
     }
@@ -641,7 +639,8 @@ export function oauthRoutes(services: Services): Hono {
     if (origin ? origin !== issuer : site && site !== 'same-origin') {
       return errorPage('Cross-origin request refused.', 403)
     }
-    if (!auth.isLoggedIn(c)) return errorPage('Your login expired. Connect again from the AI.', 401)
+    if (!(await auth.user(c)))
+      return errorPage('Your login expired. Connect again from the AI.', 401)
     const form = await c.req.parseBody()
     const signed = String(form.grant ?? '')
     const grant = verifyGrant(signed, getCookie(c, SESSION_COOKIE)!)

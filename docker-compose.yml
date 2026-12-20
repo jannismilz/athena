@@ -53,7 +53,9 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL is required}
-      WIKI_PASSWORD: ${WIKI_PASSWORD:?WIKI_PASSWORD is required}
+      # Only read on the first start, to create the first admin.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       DATABASE_URL: postgres://athena:${POSTGRES_PASSWORD}@postgres:5432/athena
       EMBEDDINGS_URL: ${EMBEDDINGS_URL:-http://tei:80}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-intfloat/multilingual-e5-small}

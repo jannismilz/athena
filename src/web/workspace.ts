@@ -1,9 +1,11 @@
-/** What the whole app shares: the spaces, the current space and its page tree. */
+/** What the whole app shares: who you are, the spaces, the current space and its page tree. */
 
 import { createContext, useContext } from 'react'
-import type { PageSummary, Space } from './api.ts'
+import type { PageSummary, Space, User } from './api.ts'
 
 export type Workspace = {
+  /** Who is logged in. */
+  user: User
   spaces: Space[]
   /** The space the sidebar shows. */
   space: Space | null

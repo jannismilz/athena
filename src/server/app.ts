@@ -79,7 +79,7 @@ export function buildApp(services: Services, options: { distDir?: string } = {})
   app.route('/', authRoutes(auth))
 
   app.use('/api/*', auth.requireLogin())
-  app.route('/api', apiRoutes(sql, pages))
+  app.route('/api', apiRoutes(sql, pages, auth))
   app.route('/api', searchRoutes(services))
   app.route('/api', statsRoutes(services))
   app.route('/api', aiAccessRoutes(services))

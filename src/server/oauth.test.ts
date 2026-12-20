@@ -14,27 +14,23 @@ import { loadConfig } from './config.ts'
 import { actorFromClient } from './oauth.ts'
 import { PageService } from './pages.ts'
 import type { Services } from './services.ts'
-import { testDatabase } from './testing.ts'
+import { testDatabase, testUser } from './testing.ts'
 
 const sql = await testDatabase()
 const config = loadConfig({
   PUBLIC_URL: 'https://wiki.example.com',
-  WIKI_PASSWORD: 'correct horse battery staple',
   DATABASE_URL: 'postgres://unused',
   EMBEDDINGS_URL: 'http://127.0.0.1:9',
 })
-const auth = await Auth.create(sql, {
-  password: config.WIKI_PASSWORD,
-  publicUrl: config.PUBLIC_URL,
-  trustProxy: 0,
-})
+const auth = await Auth.create(sql, { publicUrl: config.PUBLIC_URL, trustProxy: 0 })
+const admin = await testUser(sql)
 const pages = new PageService(sql, { normalize: text => text })
 const services: Services = { config, sql, pages, auth }
 const app = buildApp(services, { distDir: '/nonexistent' })
 
 const ORIGIN = config.PUBLIC_URL
 const CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
-const cookie = `${SESSION_COOKIE}=${auth.mintSession()}`
+const cookie = `${SESSION_COOKIE}=${auth.mintSession(admin)}`
 const browser = { cookie, origin: ORIGIN }
 
 /** The fields these tests read from OAuth answers. */
@@ -327,7 +323,7 @@ describe('the authorization flow', () => {
     const crossSite = await decide(grant, 'allow', { cookie, origin: 'https://evil.example' })
     expect(crossSite.status).toBe(403)
     // Signed with another session: a page an attacker fetched with their own login.
-    const otherSession = { cookie: `${SESSION_COOKIE}=${auth.mintSession()}`, origin: ORIGIN }
+    const otherSession = { cookie: `${SESSION_COOKIE}=${auth.mintSession(admin)}`, origin: ORIGIN }
     expect((await decide(grant, 'allow', otherSession)).status).toBe(400)
     const tampered = `${grant.slice(0, -2)}xx`
     expect((await decide(tampered, 'allow')).status).toBe(400)
@@ -410,16 +406,13 @@ describe('registration', () => {
     expect(counts).toEqual({ unapproved: 20, kept: 1 })
   })
 
-  test('the author name comes from the client, never as you', () => {
+  test('the author name comes from the client', () => {
     expect(actorFromClient({ client_name: 'claude.ai', redirect_uris: [CALLBACK] })).toBe('Claude')
     expect(actorFromClient({ redirect_uris: ['cursor://anysphere.cursor-retrieval/oauth'] })).toBe(
       'Cursor',
     )
     expect(actorFromClient({ client_name: 'My Agent', redirect_uris: ['https://a.example'] })).toBe(
       'My Agent (a.example)',
-    )
-    expect(actorFromClient({ client_name: 'you', redirect_uris: ['https://a.example'] })).toBe(
-      'AI (a.example)',
     )
     // A name or a look-alike address is not enough to be shown as Claude.
     expect(
@@ -534,13 +527,12 @@ describe('names and permissions', () => {
     expect(await approvalPage(second.client_id)).toContain('Another AI is already called')
   })
 
-  test('you, an empty name and an unknown level show the form again and create no code', async () => {
+  test('an empty name and an unknown level show the form again and create no code', async () => {
     const { body: client } = await register()
     const grant = await consentGrant(authorizeUrl(client.client_id, pkce().challenge))
     const before = await codes()
     const [space] = await pages.listSpaces()
     for (const [fields, message] of [
-      [{ name: 'You', default: 'write' }, 'reserved for you'],
       [{ name: '   ', default: 'write' }, 'needs a name'],
       [{ name: 'Bot', default: 'admin' }, 'Choose the access to all spaces.'],
       [
@@ -609,7 +601,7 @@ describe('names and permissions', () => {
     const listed = await claude.callTool({ name: 'list_spaces', arguments: {} })
     expect(JSON.parse((listed.content as Array<{ text: string }>)[0]!.text)).toEqual([])
 
-    expect((await update(client.client_id, { name: 'you' })).status).toBe(400)
+    expect((await update(client.client_id, { name: '   ' })).status).toBe(400)
     expect((await update(client.client_id, { access: { default: 'x' } })).status).toBe(400)
     const { body: pending } = await register()
     expect((await update(pending.client_id, { name: 'Sneaky' })).status).toBe(404)

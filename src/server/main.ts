@@ -8,6 +8,7 @@ import { connect, migrate } from './db.ts'
 import { startIndexer } from './indexer.ts'
 import { errorMessage, log } from './log.ts'
 import { PageService } from './pages.ts'
+import { ensureFirstAdmin } from './users.ts'
 
 let config: ReturnType<typeof loadConfig>
 try {
@@ -32,9 +33,16 @@ for (let attempt = 1; ; attempt++) {
   }
 }
 
+try {
+  await ensureFirstAdmin(sql, { username: config.ADMIN_USERNAME, password: config.ADMIN_PASSWORD })
+} catch (error) {
+  console.error(errorMessage(error))
+  await sql.end({ timeout: 5 })
+  process.exit(1)
+}
+
 const pages = new PageService(sql, { normalize })
 const auth = await Auth.create(sql, {
-  password: config.WIKI_PASSWORD,
   publicUrl: config.PUBLIC_URL,
   trustProxy: config.TRUST_PROXY,
 })

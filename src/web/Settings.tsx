@@ -1,11 +1,12 @@
-/** `/settings`: theme, AI access (named tokens and approved OAuth clients) and log out. */
+/** `/settings`: theme, AI access (named tokens and approved OAuth clients), your password and log out. */
 
 import { useCallback, useEffect, useState } from 'react'
 import { describeAccess } from '../shared/access.ts'
+import { MIN_PASSWORD_LENGTH } from '../shared/users.ts'
 import { AiLoginDialog } from './AiLoginDialog.tsx'
 import { type AiLoginInput, api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
 import { setTheme, useThemeSetting } from './theme.ts'
-import { confirm, copyText, fullTime, notify, timeAgo } from './ui.tsx'
+import { confirm, copyText, fullTime, Modal, notify, timeAgo } from './ui.tsx'
 import { useWorkspace } from './workspace.ts'
 
 /** The dialog that is open: a new token, or the login being edited. */
@@ -42,15 +43,122 @@ export function Settings() {
 
       <AiAccess />
 
-      <section className="section">
-        <h2>Session</h2>
+      <Session />
+    </div>
+  )
+}
+
+function Session() {
+  const { user } = useWorkspace()
+  const [changing, setChanging] = useState(false)
+  return (
+    <section className="section">
+      <h2>Session</h2>
+      <p className="muted">
+        Logged in as <strong>{user.username}</strong>
+        {user.role === 'admin' ? ', an admin' : ''}.
+      </p>
+      <div className="session-actions">
+        <button type="button" className="button" onClick={() => setChanging(true)}>
+          Change password
+        </button>
         <form method="post" action="/logout">
           <button type="submit" className="button">
             Log out
           </button>
         </form>
-      </section>
-    </div>
+      </div>
+      {changing && <PasswordDialog onClose={() => setChanging(false)} />}
+    </section>
+  )
+}
+
+/** Errors stay in the dialog. On success the other browsers are logged out, this one stays. */
+function PasswordDialog({ onClose }: { onClose: () => void }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async () => {
+    if (next.length < MIN_PASSWORD_LENGTH) {
+      setError(`A password needs at least ${MIN_PASSWORD_LENGTH} characters.`)
+      return
+    }
+    if (next !== repeat) {
+      setError('The new passwords do not match.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await api.changePassword(current, next)
+      notify('Password changed. Your other browsers are logged out.')
+      onClose()
+    } catch (e) {
+      setError(errorText(e))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal label="Change password" onClose={onClose} className="ask">
+      <form
+        onSubmit={event => {
+          event.preventDefault()
+          void submit()
+        }}
+      >
+        <h2>Change password</h2>
+        <label className="field">
+          <span>Current password</span>
+          <input
+            type="password"
+            // biome-ignore lint/a11y/noAutofocus: the dialog opens to type the password
+            autoFocus
+            autoComplete="current-password"
+            required
+            value={current}
+            onChange={event => setCurrent(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>New password, at least {MIN_PASSWORD_LENGTH} characters</span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            required
+            value={next}
+            onChange={event => setNext(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>New password again</span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            required
+            value={repeat}
+            onChange={event => setRepeat(event.target.value)}
+          />
+        </label>
+        <p className="small">Every other browser you are logged in with is logged out.</p>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button type="button" className="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="button primary" disabled={busy}>
+            Change password
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

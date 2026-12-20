@@ -13,29 +13,28 @@ import { loadConfig } from './config.ts'
 import { embeddingsFor } from './embeddings.ts'
 import { startFakeEmbeddings } from './fake-embeddings.ts'
 import { indexPending, syncModel } from './indexer.ts'
-import { OWNER, PageService, type Space } from './pages.ts'
+import { PageService, type Space } from './pages.ts'
 import type { Services } from './services.ts'
-import { testDatabase } from './testing.ts'
+import { ME, testDatabase, testUser } from './testing.ts'
 
 const sql = await testDatabase()
 const fake = startFakeEmbeddings()
 afterAll(() => fake.stop())
 const config = loadConfig({
   PUBLIC_URL: 'https://wiki.example.com',
-  WIKI_PASSWORD: 'correct horse battery staple',
   DATABASE_URL: 'postgres://unused',
   EMBEDDINGS_URL: fake.url,
   EMBEDDINGS_MODEL: 'test/fake-embeddings',
 })
-const auth = await Auth.create(sql, {
-  password: config.WIKI_PASSWORD,
-  publicUrl: config.PUBLIC_URL,
-  trustProxy: 0,
-})
+const auth = await Auth.create(sql, { publicUrl: config.PUBLIC_URL, trustProxy: 0 })
+const admin = await testUser(sql)
 const pages = new PageService(sql, { normalize: text => text })
 const services: Services = { config, sql, pages, auth }
 const app = buildApp(services, { distDir: '/nonexistent' })
-const browser = { cookie: `${SESSION_COOKIE}=${auth.mintSession()}`, origin: config.PUBLIC_URL }
+const browser = {
+  cookie: `${SESSION_COOKIE}=${auth.mintSession(admin)}`,
+  origin: config.PUBLIC_URL,
+}
 
 async function createToken(name: string, access?: Access): Promise<{ id: number; token: string }> {
   const response = await app.request('/api/ai/tokens', {
@@ -361,6 +360,8 @@ describe('tools', () => {
     const after = await sql`SELECT count(*)::int AS n FROM events`
     expect(after[0]!.n - before[0]!.n).toBe(2)
     expect(rows[1]).toMatchObject({
+      // Until AI logins have users of their own, their calls count for the first admin.
+      user_id: admin.id,
       actor: 'Cursor',
       tool: 'search_knowledge',
       query: 'zones',
@@ -430,10 +431,10 @@ describe('permissions', () => {
       const extra = name === 'Secret' ? ' A feline sleeps on the piano.' : ''
       const page = await pages.createPage(
         { spaceId: space.id, title: 'Notes', markdown: `First ${word}.${extra}\n` },
-        OWNER,
+        ME,
       )
-      await pages.savePage(page.id, { markdown: `Second ${word}.${extra}\n`, baseRev: 1 }, OWNER)
-      const spare = await pages.createPage({ spaceId: space.id, title: 'Spare' }, OWNER)
+      await pages.savePage(page.id, { markdown: `Second ${word}.${extra}\n`, baseRev: 1 }, ME)
+      const spare = await pages.createPage({ spaceId: space.id, title: 'Spare' }, ME)
       targets.push({
         name,
         level,
@@ -591,11 +592,8 @@ describe('permissions', () => {
   })
 
   test('a hidden page gives the same answer as a missing one', async () => {
-    const page = await pages.createPage(
-      { spaceId: target('Secret').space.id, title: 'Diary' },
-      OWNER,
-    )
-    await pages.savePage(page.id, { title: 'Journal', baseRev: 1, updateSlug: true }, OWNER)
+    const page = await pages.createPage({ spaceId: target('Secret').space.id, title: 'Diary' }, ME)
+    await pages.savePage(page.id, { title: 'Journal', baseRev: 1, updateSlug: true }, ME)
     const pairs = [
       ['secret/journal', 'open/nothing'],
       ['secret/diary', 'open/nowhere'],
@@ -623,10 +621,10 @@ describe('permissions', () => {
   })
 
   test('moving out of a read-only space and into it both fail', async () => {
-    const open = await pages.createPage({ spaceId: target('Open').space.id, title: 'Mover' }, OWNER)
+    const open = await pages.createPage({ spaceId: target('Open').space.id, title: 'Mover' }, ME)
     const library = await pages.createPage(
       { spaceId: target('Library').space.id, title: 'Book' },
-      OWNER,
+      ME,
     )
     const into = await call(limited, 'move_page', { path: open.path, new_parent: 'library' })
     const under = await call(limited, 'move_page', { path: open.path, new_parent: library.path })
@@ -702,7 +700,6 @@ describe('permissions', () => {
   test('the token API checks names and levels', async () => {
     const { id } = await createToken('Second')
     expect((await patch(`/api/ai/tokens/${id}`, { name: 'Cursor' })).status).toBe(400)
-    expect((await patch(`/api/ai/tokens/${id}`, { name: 'You' })).status).toBe(400)
     expect((await patch('/api/ai/tokens/999999', { name: 'Ghost' })).status).toBe(404)
     const bad = await patch(`/api/ai/tokens/${id}`, { access: { default: 'all', spaces: {} } })
     expect(bad.status).toBe(400)

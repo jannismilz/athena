@@ -124,7 +124,7 @@ Afterwards the history shows who wrote what, with a diff, and you can restore an
 </picture>
 
 One process serves the wiki, the API, the MCP server, the search indexer and the statistics.
-Postgres holds everything, uploads included. Your password and the database credentials never
+Postgres holds everything, uploads included. Passwords and the database credentials never
 leave the server.
 
 ## Install
@@ -136,17 +136,18 @@ git clone https://github.com/jannismilz/athena.git
 cd athena
 git checkout v2
 cp .env.example .env
-$EDITOR .env          # PUBLIC_URL, WIKI_PASSWORD (16+ characters), POSTGRES_PASSWORD
+$EDITOR .env          # PUBLIC_URL, ADMIN_PASSWORD (12+ characters), POSTGRES_PASSWORD
 docker compose up -d
 ```
 
-1. **Fill in three values.** `PUBLIC_URL`, `WIKI_PASSWORD` with 16 characters or more, and
-   `POSTGRES_PASSWORD`.
+1. **Fill in three values.** `PUBLIC_URL`, `ADMIN_PASSWORD` with 12 characters or more, and
+   `POSTGRES_PASSWORD`. The first start creates an admin named `admin`, or `ADMIN_USERNAME`
+   if you set it. After that both values are ignored, and you can remove them from `.env`.
 2. **Bring the stack up.** Three containers start: the wiki, the embedding model and Postgres.
    On first start TEI downloads the model, a few hundred MB. Saving and keyword search work
    right away, and search by meaning starts once the model is loaded.
-3. **Log in and create a space.** Open `PUBLIC_URL`, log in with `WIKI_PASSWORD` and write
-   your first page.
+3. **Log in and create a space.** Open `PUBLIC_URL`, log in as `admin` with `ADMIN_PASSWORD`
+   and write your first page. Change the password under **Settings → Session**.
 4. **Connect your assistant.** See the next section.
 
 No container publishes a port. To try it locally, add a temporary mapping to the `wiki`
@@ -462,7 +463,8 @@ with the dump; if you skip it, the indexer rebuilds it.
 | Variable | Default | |
 |---|---|---|
 | `PUBLIC_URL` | required | The one address Athena is served at, no path |
-| `WIKI_PASSWORD` | required | Your login, 16 characters or more. Changing it logs out every browser |
+| `ADMIN_USERNAME` | `admin` | The first admin. Read only on the first start, while there is no user |
+| `ADMIN_PASSWORD` | | Their password, 12 characters or more. Required on the first start, ignored after it |
 | `POSTGRES_PASSWORD` | required | Used only inside the compose network. Use hex |
 | `TRUST_PROXY` | `1` | Reverse proxies in front. `0` without one |
 | `EMBEDDINGS_PROVIDER` | `tei` | `tei` or `openai` |
@@ -477,15 +479,26 @@ with the dump; if you skip it, the indexer rebuilds it.
 
 **Your login**
 
-- One user, one password. Athena refuses to start with a password under 16 characters.
-- Five wrong passwords lock an address for 15 minutes, doubling up to 24 hours. After 20
+- Everyone logs in with a username and a password. Nobody can register: the first admin comes
+  from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and Athena refuses to start without a user and
+  without a password of 12 characters or more. Every change in the history carries the username
+  of who made it, and usernames cannot change.
+- Passwords are stored as argon2id hashes. A wrong username and a wrong password give the same
+  answer in the same time, so the login does not tell which names exist.
+- Five failed logins lock an address for 15 minutes, doubling up to 24 hours. After 20
   failures in an hour from anywhere, Athena accepts one attempt every 10 seconds. The counters
-  live in Postgres, so a restart does not reset them.
+  live in Postgres, so a restart does not reset them. They count per address, not per user, so
+  nobody can lock a colleague out by guessing their name. Asking for your current password
+  before a new one counts the same way.
 - The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything else on the edge
   network could reach the wiki directly and forge it, so keep that network to the proxy where
   you can.
-- Sessions are signed `HttpOnly` cookies that last 30 days. The signing key depends on the
-  password, so changing it ends every session.
+- Sessions are signed `HttpOnly` cookies that last 30 days. Each user's signing key depends on
+  their password, so a new password ends that user's other sessions, and deleting a user ends
+  theirs at once. A restart ends none.
+- An admin who is locked out gets a new password on the server, printed once:
+  `docker compose exec wiki bun run reset-password admin`, or `bun run reset-password <username>`
+  with `DATABASE_URL` set outside Docker.
 - The server accepts writes from browsers only from its own origin.
 
 **What an AI can reach**
@@ -536,7 +549,7 @@ for the browser app while you work on it:
 bun run build
 DATABASE_URL=postgres://athena:test@127.0.0.1:55432/athena_dev \
 PUBLIC_URL=http://localhost:3000 TRUST_PROXY=0 \
-WIKI_PASSWORD=dev-password-0123456789 bun run dev
+ADMIN_PASSWORD=dev-password-0123 bun run dev
 bun run dev:web       # Vite on :5173, proxies the server routes to :3000
 ```
 

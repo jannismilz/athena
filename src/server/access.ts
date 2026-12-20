@@ -15,7 +15,6 @@ import {
   type Actor,
   InvalidError,
   NotFoundError,
-  OWNER,
   type Page,
   type PageService,
   type PageSummary,
@@ -64,9 +63,6 @@ export function cleanAiName(name: string): string {
   const clean = name.replace(/\s+/g, ' ').trim()
   if (!clean) throw new InvalidError('An AI needs a name, such as Cursor.')
   if (clean.length > 60) throw new InvalidError('A name can be at most 60 characters.')
-  // The history must never show an AI as you.
-  if (clean.toLowerCase() === OWNER.name.toLowerCase())
-    throw new InvalidError(`"${clean}" is reserved for you.`)
   return clean
 }
 
@@ -75,7 +71,7 @@ export function cleanAiName(name: string): string {
 /** The AI may not do this, in a space it can see. The message is for the AI. */
 export class AccessError extends Error {}
 
-const ASK_OWNER = 'The owner can allow it in Athena under Settings → AI access.'
+const ASK_TO_ALLOW = 'The owner can allow it in Athena under Settings → AI access.'
 
 /**
  * The page service as one AI login may use it. The MCP tools get only this, so
@@ -151,7 +147,7 @@ export class GuardedWiki {
 
   async createSpace(name: string): Promise<Space> {
     if (!this.canCreateSpaces) {
-      throw new AccessError(`You cannot create spaces. ${ASK_OWNER}`)
+      throw new AccessError(`You cannot create spaces. ${ASK_TO_ALLOW}`)
     }
     const space = await this.pages.createSpace(name)
     this.spaces = [...this.spaces, space]
@@ -172,8 +168,8 @@ export class GuardedWiki {
       if (level === 'write') return found.space
       throw new AccessError(
         level === 'read'
-          ? `You can read "${found.space.name}", but not change it. ${ASK_OWNER}`
-          : `You cannot write to "${found.space.name}". ${ASK_OWNER}`,
+          ? `You can read "${found.space.name}", but not change it. ${ASK_TO_ALLOW}`
+          : `You cannot write to "${found.space.name}". ${ASK_TO_ALLOW}`,
       )
     }
     return this.createSpace(name)
@@ -248,6 +244,6 @@ export class GuardedWiki {
     if (level === 'write') return
     if (level === 'none') throw new NotFoundError(`No space with id ${spaceId}.`)
     const space = this.spaces.find(s => s.id === spaceId) ?? (await this.pages.getSpace(spaceId))
-    throw new AccessError(`You can read "${space.name}", but not change it. ${ASK_OWNER}`)
+    throw new AccessError(`You can read "${space.name}", but not change it. ${ASK_TO_ALLOW}`)
   }
 }

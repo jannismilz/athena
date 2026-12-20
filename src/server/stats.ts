@@ -5,6 +5,7 @@
  */
 
 import { Hono } from 'hono'
+import type { Env } from './auth.ts'
 import type { Sql } from './db.ts'
 import { type Thresholds, thresholdsFor } from './search.ts'
 import type { Services } from './services.ts'
@@ -280,8 +281,8 @@ export function fillMonths(points: CallPoint[], first: number, now = Date.now())
 }
 
 /** Mounted under /api, behind the login. */
-export function statsRoutes(services: Services): Hono {
-  const app = new Hono()
+export function statsRoutes(services: Services): Hono<Env> {
+  const app = new Hono<Env>()
   app.get('/stats', async c => {
     const raw = c.req.query('days')
     const days = raw === 'all' ? null : Math.min(Math.max(Number(raw ?? 30) || 30, 1), 365)

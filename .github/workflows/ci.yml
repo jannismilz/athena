@@ -94,7 +94,7 @@ jobs:
       - name: the compose file must be valid with only the required values set
         run: |
           cp .env.example .env
-          sed -i 's/^WIKI_PASSWORD=.*/WIKI_PASSWORD=ci-password-0123456789/' .env
+          sed -i 's/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=ci-password-0123/' .env
           sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' .env
           docker compose config --quiet
           echo "no container may publish a port"

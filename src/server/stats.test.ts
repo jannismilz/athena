@@ -1,25 +1,27 @@
 import { expect, test } from 'bun:test'
 import { recordEvent } from './events.ts'
-import { OWNER, PageService } from './pages.ts'
+import { PageService } from './pages.ts'
 import { thresholdsFor } from './search.ts'
 import { collectStats, fillDays, fillMonths } from './stats.ts'
-import { testDatabase } from './testing.ts'
+import { ME, testDatabase, testUser } from './testing.ts'
 
 const sql = await testDatabase()
+const { id: userId } = await testUser(sql)
 const pages = new PageService(sql, { normalize: text => text })
 
 test('statistics describe the wiki, the AI calls and poor searches', async () => {
   const space = await pages.createSpace('Work')
-  const parent = await pages.createPage({ spaceId: space.id, title: 'Servers' }, OWNER)
+  const parent = await pages.createPage({ spaceId: space.id, title: 'Servers' }, ME)
   await pages.createPage(
     { parentId: parent.id, title: 'DNS', markdown: 'one two three four\n' },
-    OWNER,
+    ME,
   )
   await sql`INSERT INTO files (name, mime, size, data) VALUES ('a.bin', 'application/octet-stream', 3, '\\x010203')`
 
-  await recordEvent(sql, { actor: 'Claude', tool: 'get_page', pagePath: 'work/servers' })
-  await recordEvent(sql, { actor: 'Claude', tool: 'update_page', pagePath: 'work/servers' })
+  await recordEvent(sql, { userId, actor: 'Claude', tool: 'get_page', pagePath: 'work/servers' })
+  await recordEvent(sql, { userId, actor: 'Claude', tool: 'update_page', pagePath: 'work/servers' })
   await recordEvent(sql, {
+    userId,
     actor: 'Cursor',
     tool: 'search_knowledge',
     query: 'vpn',
@@ -27,23 +29,26 @@ test('statistics describe the wiki, the AI calls and poor searches', async () =>
     bestSimilarity: 0.71,
   })
   await recordEvent(sql, {
-    actor: 'You',
+    userId,
+    actor: 'admin',
     tool: 'search',
     query: 'dns',
     keywordHits: 1,
     bestSimilarity: 0.9,
   })
-  await recordEvent(sql, { actor: 'Claude', tool: 'get_page', ok: false, error: 'No page' })
+  await recordEvent(sql, { userId, actor: 'Claude', tool: 'get_page', ok: false, error: 'No page' })
   // Found by meaning only: poor below 0.82 with e5, always poor for other models.
   await recordEvent(sql, {
-    actor: 'You',
+    userId,
+    actor: 'admin',
     tool: 'search',
     query: 'tax',
     keywordHits: 0,
     bestSimilarity: 0.81,
   })
   await recordEvent(sql, {
-    actor: 'You',
+    userId,
+    actor: 'admin',
     tool: 'search',
     query: 'boiler',
     keywordHits: 0,
@@ -76,7 +81,7 @@ const DAY_MS = 86_400_000
 /** `recordEvent` always uses now, so old events go in with their own timestamp. */
 async function eventAt(ago: number, tool = 'get_page', actor = 'Claude', query?: string) {
   const ts = new Date(Date.now() - ago)
-  await sql`INSERT INTO events (ts, actor, tool, query) VALUES (${ts}, ${actor}, ${tool}, ${query ?? null})`
+  await sql`INSERT INTO events (ts, user_id, actor, tool, query) VALUES (${ts}, ${userId}, ${actor}, ${tool}, ${query ?? null})`
 }
 
 test('all time without any AI calls has no points', async () => {
@@ -104,8 +109,8 @@ test('all time over years counts months, and the periods agree on old calls', as
   await eventAt(400 * DAY_MS, 'update_page')
   await eventAt(DAY_MS)
   await eventAt(0)
-  // The owner searched before any AI did.
-  await eventAt(4 * 365 * DAY_MS, 'search', 'You', 'boiler')
+  // The user searched before any AI did.
+  await eventAt(4 * 365 * DAY_MS, 'search', 'admin', 'boiler')
 
   const all = await collectStats(sql, null, null)
   expect(all.calls.bucket).toBe('month')

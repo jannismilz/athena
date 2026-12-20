@@ -4,9 +4,9 @@ import { getSetting, setSetting } from './db.ts'
 import { Embeddings } from './embeddings.ts'
 import { startFakeEmbeddings } from './fake-embeddings.ts'
 import { indexPending, MODEL_SETTING, startIndexer, syncModel } from './indexer.ts'
-import { type Actor, OWNER, PageService, type Space } from './pages.ts'
+import { type Actor, PageService, type Space } from './pages.ts'
 import type { Services } from './services.ts'
-import { testDatabase } from './testing.ts'
+import { ME, testDatabase } from './testing.ts'
 
 const CLAUDE: Actor = { name: 'Claude', kind: 'ai' }
 const MODEL = 'intfloat/multilingual-e5-small'
@@ -52,10 +52,7 @@ describe('indexPending', () => {
   })
 
   test('waits for index_after, then indexes your edit', async () => {
-    const page = await pages.createPage(
-      { spaceId: space.id, title: 'Draft', markdown: 'one' },
-      OWNER,
-    )
+    const page = await pages.createPage({ spaceId: space.id, title: 'Draft', markdown: 'one' }, ME)
     expect(await indexPending(sql, embeddings)).toBe(0)
     await sql`UPDATE pages SET index_after = now() - interval '1 second' WHERE id = ${page.id}`
     expect(await indexPending(sql, embeddings)).toBe(1)
@@ -120,7 +117,6 @@ describe('startIndexer', () => {
   const services = {
     config: loadConfig({
       PUBLIC_URL: 'http://localhost:3000',
-      WIKI_PASSWORD: 'correct horse battery staple',
       DATABASE_URL: 'postgres://unused',
       EMBEDDINGS_URL: fake.url,
       EMBEDDINGS_MODEL: MODEL,

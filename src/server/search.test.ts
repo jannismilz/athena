@@ -1,12 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { Hono } from 'hono'
+import type { Env } from './auth.ts'
 import { loadConfig } from './config.ts'
 import { embeddingsFor } from './embeddings.ts'
 import { startFakeEmbeddings } from './fake-embeddings.ts'
 import { indexPending, syncModel } from './indexer.ts'
-import { type Actor, OWNER, PageService, type Space } from './pages.ts'
+import { type Actor, PageService, type Space } from './pages.ts'
 import { closeEnough, indexStatus, searchPages, searchRoutes, thresholdsFor } from './search.ts'
 import type { Services } from './services.ts'
-import { testDatabase } from './testing.ts'
+import { ME, testDatabase, testUser } from './testing.ts'
 
 const CLAUDE: Actor = { name: 'Claude', kind: 'ai' }
 
@@ -16,7 +18,6 @@ const fake = startFakeEmbeddings()
 const services = {
   config: loadConfig({
     PUBLIC_URL: 'http://localhost:3000',
-    WIKI_PASSWORD: 'correct horse battery staple',
     DATABASE_URL: 'postgres://unused',
     EMBEDDINGS_URL: fake.url,
     // The fake scores on its own scale, so the e5 thresholds must not apply.
@@ -141,8 +142,8 @@ describe('searchPages', () => {
   })
 
   test('your edit is searchable by meaning once you pause', async () => {
-    const page = await pages.createPage({ spaceId: space.id, title: 'Diary', markdown: '' }, OWNER)
-    await pages.savePage(page.id, { markdown: 'Saw the physician today.', baseRev: 1 }, OWNER)
+    const page = await pages.createPage({ spaceId: space.id, title: 'Diary', markdown: '' }, ME)
+    await pages.savePage(page.id, { markdown: 'Saw the physician today.', baseRev: 1 }, ME)
     // Keyword search sees the edit at once; the indexer waits for the pause.
     expect((await search('physician')).hits[0]?.pageId).toBe(page.id)
     await index()
@@ -161,12 +162,20 @@ describe('searchPages', () => {
 })
 
 test('GET /search answers hits and records the search', async () => {
-  const response = await searchRoutes(services).request('/search?q=insurance&limit=5')
+  const user = await testUser(sql)
+  const app = new Hono<Env>()
+  app.use(async (c, next) => {
+    c.set('user', user)
+    await next()
+  })
+  app.route('/', searchRoutes(services))
+  const response = await app.request('/search?q=insurance&limit=5')
   const hits = await response.json()
   expect(hits[0].pageId).toBe(clinic)
   const [event] = await sql`SELECT * FROM events WHERE tool = 'search' ORDER BY id DESC LIMIT 1`
   expect(event).toMatchObject({
-    actor: 'You',
+    user_id: user.id,
+    actor: 'admin',
     query: 'insurance',
     result_count: hits.length,
     keyword_hits: 1,
@@ -176,7 +185,7 @@ test('GET /search answers hits and records the search', async () => {
 
 test('indexStatus counts live pages, pending pages and chunks', async () => {
   const before = await indexStatus(sql)
-  await pages.createPage({ spaceId: space.id, title: 'Pending', markdown: 'later' }, OWNER)
+  await pages.createPage({ spaceId: space.id, title: 'Pending', markdown: 'later' }, ME)
   const after = await indexStatus(sql)
   expect(after).toMatchObject({
     pages: before.pages + 1,

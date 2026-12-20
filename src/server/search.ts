@@ -9,12 +9,12 @@
  */
 
 import { Hono } from 'hono'
+import type { Env } from './auth.ts'
 import { getSetting, type Sql } from './db.ts'
 import { embeddingsFor } from './embeddings.ts'
 import { recordEvent } from './events.ts'
 import { MODEL_SETTING } from './indexer.ts'
 import { errorMessage, log } from './log.ts'
-import { OWNER } from './pages.ts'
 import type { Services } from './services.ts'
 
 export type SearchHit = {
@@ -289,15 +289,16 @@ export async function indexStatus(sql: Sql, spaceIds: SpaceFilter = null): Promi
 }
 
 /** Mounted under /api, behind the login. */
-export function searchRoutes(services: Services): Hono {
-  const app = new Hono()
+export function searchRoutes(services: Services): Hono<Env> {
+  const app = new Hono<Env>()
   app.get('/search', async c => {
     const query = (c.req.query('q') ?? '').trim()
     if (!query) return c.json([])
     const started = performance.now()
     const result = await searchPages(services, query, Number(c.req.query('limit') ?? 10))
     await recordEvent(services.sql, {
-      actor: OWNER.name,
+      userId: c.var.user.id,
+      actor: c.var.user.username,
       tool: 'search',
       query,
       resultCount: result.hits.length,

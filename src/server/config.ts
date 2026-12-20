@@ -10,7 +10,10 @@ const schema = z.object({
     .string()
     .url()
     .transform(value => new URL(value).origin),
-  WIKI_PASSWORD: z.string().min(16, 'must be at least 16 characters'),
+  // Only read while there is no user, to create the first admin. Not required,
+  // since a running install no longer needs them. Checked by ensureFirstAdmin.
+  ADMIN_USERNAME: z.string().default('admin'),
+  ADMIN_PASSWORD: z.string().optional(),
   DATABASE_URL: z.string().min(1),
   EMBEDDINGS_URL: z.string().default('http://tei:80'),
   EMBEDDINGS_MODEL: z.string().default('intfloat/multilingual-e5-small'),

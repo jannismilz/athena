@@ -6,6 +6,8 @@
 
 import { afterAll } from 'bun:test'
 import { connect, migrate, type Sql } from './db.ts'
+import type { Actor } from './pages.ts'
+import { createUser, findUser, type Role, type UserRecord } from './users.ts'
 
 export const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? 'postgres://athena:test@127.0.0.1:55432/athena_test'
@@ -24,4 +26,19 @@ export async function testDatabase(): Promise<Sql> {
     await admin.end({ timeout: 1 })
   })
   return sql
+}
+
+/** A person as the history shows them, for tests that write pages directly. */
+export const ME: Actor = { name: 'admin', kind: 'human' }
+
+export const TEST_PASSWORD = 'correct horse battery staple'
+
+/** Creates a user with TEST_PASSWORD, ready to mint a session for. */
+export async function testUser(
+  sql: Sql,
+  username = 'admin',
+  role: Role = 'admin',
+): Promise<UserRecord> {
+  const user = await createUser(sql, { username, password: TEST_PASSWORD, role })
+  return (await findUser(sql, { id: user.id }))!
 }

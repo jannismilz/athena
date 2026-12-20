@@ -25,12 +25,11 @@ import {
   type Actor,
   InvalidError,
   NotFoundError,
-  OWNER,
   type Page,
   PageService,
   type Space,
 } from './pages.ts'
-import { testDatabase } from './testing.ts'
+import { ME, testDatabase } from './testing.ts'
 
 const sql = await testDatabase()
 const pages = new PageService(sql, { normalize: text => text })
@@ -85,11 +84,10 @@ describe('the rules', () => {
     warn.mockRestore()
   })
 
-  test('names are cleaned, and never empty, too long or you', () => {
+  test('names are cleaned, and never empty or too long', () => {
     expect(cleanAiName('  My   Agent ')).toBe('My Agent')
     expect(() => cleanAiName('   ')).toThrow(InvalidError)
     expect(() => cleanAiName('x'.repeat(61))).toThrow(InvalidError)
-    expect(() => cleanAiName('you')).toThrow('reserved for you')
   })
 
   test('checkAccess refuses unknown levels and drops spaces that do not exist', async () => {
@@ -124,13 +122,13 @@ describe('GuardedWiki', () => {
       access.spaces[String(space.id)] = level
       const page = await pages.createPage(
         { spaceId: space.id, title: 'Notes', markdown: 'one' },
-        OWNER,
+        ME,
       )
-      await pages.createPage({ parentId: page.id, title: 'Child' }, OWNER)
+      await pages.createPage({ parentId: page.id, title: 'Child' }, ME)
       pagesIn[level] = await pages.savePage(page.id, { markdown: 'two', baseRev: 1 }, AI)
     }
     target = await pages.createSpace('Target')
-    targetPage = await pages.createPage({ spaceId: target.id, title: 'Shelf' }, OWNER)
+    targetPage = await pages.createPage({ spaceId: target.id, title: 'Shelf' }, ME)
   })
 
   /** What each level should give for a read and for a write. */
@@ -192,12 +190,12 @@ describe('GuardedWiki', () => {
       }
     }
     // An old address of a hidden page is as unknown as a missing one.
-    const hidden = await pages.createPage({ spaceId: spaces.none.id, title: 'Before' }, OWNER)
-    await pages.savePage(hidden.id, { title: 'After', baseRev: 1, updateSlug: true }, OWNER)
+    const hidden = await pages.createPage({ spaceId: spaces.none.id, title: 'Before' }, ME)
+    await pages.savePage(hidden.id, { title: 'After', baseRev: 1, updateSlug: true }, ME)
     expect(await pages.resolve('level-none/before')).not.toBeNull()
     expect(await wiki.resolve('level-none/before')).toBeNull()
     // A visible address that leads to a page moved into a hidden space.
-    const moving = await pages.createPage({ spaceId: spaces.write.id, title: 'Leaving' }, OWNER)
+    const moving = await pages.createPage({ spaceId: spaces.write.id, title: 'Leaving' }, ME)
     await pages.movePage(moving.id, { spaceId: spaces.none.id, parentId: null })
     expect(await wiki.resolve('level-write/leaving')).toBeNull()
   })
@@ -228,7 +226,7 @@ describe('GuardedWiki', () => {
       )
     }
     // Seen in a writable space, moved to a read-only one since.
-    const page = await pages.createPage({ spaceId: spaces.write.id, title: 'Stale' }, OWNER)
+    const page = await pages.createPage({ spaceId: spaces.write.id, title: 'Stale' }, ME)
     await pages.movePage(page.id, { spaceId: spaces.read.id, parentId: null })
     await expect(wiki.savePage(page, { markdown: 'x', baseRev: 1 }, AI)).rejects.toThrow(
       AccessError,
@@ -248,14 +246,14 @@ describe('GuardedWiki', () => {
     const wiki = await open()
     for (const level of LEVELS) {
       // Out of a space of this level, into the writable target.
-      const out = await pages.createPage({ spaceId: spaces[level].id, title: 'Out' }, OWNER)
+      const out = await pages.createPage({ spaceId: spaces[level].id, title: 'Out' }, ME)
       await expectWrite(level, () => wiki.movePage(out, { spaceId: target.id, parentId: null }))
       // Into a space of this level, from the writable target, at the top and under a page.
-      const into = await pages.createPage({ spaceId: target.id, title: `In ${level}` }, OWNER)
+      const into = await pages.createPage({ spaceId: target.id, title: `In ${level}` }, ME)
       await expectWrite(level, () =>
         wiki.movePage(into, { spaceId: spaces[level].id, parentId: null }),
       )
-      const under = await pages.createPage({ parentId: targetPage.id, title: 'Under' }, OWNER)
+      const under = await pages.createPage({ parentId: targetPage.id, title: 'Under' }, ME)
       await expectWrite(level, () => wiki.movePage(under, { parentId: pagesIn[level].id }))
       // What was refused stayed where it was.
       if (level !== 'write') {
@@ -269,7 +267,7 @@ describe('GuardedWiki', () => {
   test('trashPage', async () => {
     const wiki = await open()
     for (const level of LEVELS) {
-      const page = await pages.createPage({ spaceId: spaces[level].id, title: 'Bin' }, OWNER)
+      const page = await pages.createPage({ spaceId: spaces[level].id, title: 'Bin' }, ME)
       await expectWrite(level, () => wiki.trashPage(page))
       expect((await pages.getPage(page.id, { trashed: true })).deletedAt !== null).toBe(
         level === 'write',

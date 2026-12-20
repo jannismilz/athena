@@ -6,25 +6,21 @@ import { buildApp } from './app.ts'
 import { Auth, SESSION_COOKIE } from './auth.ts'
 import { loadConfig } from './config.ts'
 import { PageService } from './pages.ts'
-import { testDatabase } from './testing.ts'
+import { TEST_PASSWORD as PASSWORD, testDatabase, testUser } from './testing.ts'
 
 const ORIGIN = 'https://wiki.example.com'
-const PASSWORD = 'a password of sixteen+'
 
 const sql = await testDatabase()
-const config = loadConfig({
-  PUBLIC_URL: ORIGIN,
-  WIKI_PASSWORD: PASSWORD,
-  DATABASE_URL: 'postgres://unused',
-})
+const config = loadConfig({ PUBLIC_URL: ORIGIN, DATABASE_URL: 'postgres://unused' })
 const pages = new PageService(sql, { normalize: text => text })
-const auth = await Auth.create(sql, { password: PASSWORD, publicUrl: ORIGIN, trustProxy: 1 })
+const auth = await Auth.create(sql, { publicUrl: ORIGIN, trustProxy: 1 })
+const admin = await testUser(sql, 'admin')
 const dist = await mkdtemp(join(tmpdir(), 'athena-dist-'))
 await writeFile(join(dist, 'index.html'), '<!doctype html><title>app</title>')
 await writeFile(join(dist, 'theme.js'), '// theme')
 const app = buildApp({ config, sql, pages, auth }, { distDir: dist })
 
-const cookie = `${SESSION_COOKIE}=${auth.mintSession()}`
+const cookie = `${SESSION_COOKIE}=${auth.mintSession(admin)}`
 const json = (method: string, body: unknown) => ({
   method,
   headers: { cookie, origin: ORIGIN, 'content-type': 'application/json' },
@@ -51,17 +47,44 @@ test('the theme script loads before login, as JavaScript', async () => {
   expect(response.headers.get('content-type')).toContain('javascript')
 })
 
+test('the login page asks for a username, then the password', async () => {
+  const html = await (await app.request('/login')).text()
+  expect(html).toContain('name="username"')
+  expect(html).toContain('autocomplete="username"')
+  expect(html.indexOf('name="username"')).toBeLessThan(html.indexOf('name="password"'))
+})
+
 test('logging in sets a session cookie and goes where you wanted', async () => {
-  const form = (password: string) => new URLSearchParams({ password, next: '/p/work' }).toString()
+  const form = (username: string, password: string) =>
+    new URLSearchParams({ username, password, next: '/p/work' }).toString()
   const headers = {
     origin: ORIGIN,
     'content-type': 'application/x-www-form-urlencoded',
     'x-forwarded-for': '192.0.2.50',
   }
-  const wrong = await app.request('/login', { method: 'POST', headers, body: form('nope') })
+  const wrong = await app.request('/login', {
+    method: 'POST',
+    headers,
+    body: form('admin', 'nope'),
+  })
   expect(wrong.status).toBe(401)
+  const wrongText = await wrong.text()
+  expect(wrongText).toContain('Wrong username or password.')
+  // The name you typed stays in the form.
+  expect(wrongText).toContain('value="admin"')
+  const unknown = await app.request('/login', {
+    method: 'POST',
+    headers,
+    body: form('nobody', PASSWORD),
+  })
+  expect(unknown.status).toBe(401)
+  expect(await unknown.text()).toContain('Wrong username or password.')
 
-  const right = await app.request('/login', { method: 'POST', headers, body: form(PASSWORD) })
+  const right = await app.request('/login', {
+    method: 'POST',
+    headers,
+    body: form('admin', PASSWORD),
+  })
   expect(right.status).toBe(303)
   expect(right.headers.get('location')).toBe('/p/work')
   const setCookie = right.headers.get('set-cookie') ?? ''
@@ -82,7 +105,7 @@ test('writes from another origin are refused', async () => {
       origin: 'https://evil.example',
       'content-type': 'application/x-www-form-urlencoded',
     },
-    body: `password=${PASSWORD}`,
+    body: `username=admin&password=${PASSWORD}`,
   })
   expect(login.status).toBe(403)
 })
@@ -150,10 +173,72 @@ test('uploaded images display inline, anything else downloads', async () => {
   expect(downloaded.headers.get('content-disposition')).toStartWith('attachment')
 })
 
-test('the password must be at least 16 characters', () => {
-  expect(() =>
-    loadConfig({ PUBLIC_URL: ORIGIN, WIKI_PASSWORD: 'short', DATABASE_URL: 'postgres://x' }),
-  ).toThrow(/WIKI_PASSWORD/)
+test('the first admin is optional in the configuration', () => {
+  const minimal = loadConfig({ PUBLIC_URL: ORIGIN, DATABASE_URL: 'postgres://x' })
+  expect(minimal.ADMIN_USERNAME).toBe('admin')
+  expect(minimal.ADMIN_PASSWORD).toBeUndefined()
+})
+
+test('/api/session answers who is logged in', async () => {
+  const response = await app.request('/api/session', { headers: { cookie } })
+  expect(await response.json()).toEqual({
+    user: { id: admin.id, username: 'admin', role: 'admin' },
+  })
+})
+
+test('a page saved through the API has the username as author', async () => {
+  const space = await (await app.request('/api/spaces', json('POST', { name: 'Authors' }))).json()
+  const page = await (
+    await app.request('/api/pages', json('POST', { spaceId: space.id, title: 'Mine' }))
+  ).json()
+  expect(page.updatedBy).toBe('admin')
+  const saved = await app.request(
+    `/api/pages/${page.id}`,
+    json('PUT', { markdown: 'text\n', baseRev: page.rev }),
+  )
+  expect((await saved.json()).updatedBy).toBe('admin')
+  const versions = await (
+    await app.request(`/api/pages/${page.id}/versions`, { headers: { cookie } })
+  ).json()
+  expect(versions.length).toBeGreaterThan(0)
+  expect(versions.every((v: { author: string }) => v.author === 'admin')).toBe(true)
+})
+
+test('changing the password needs the current one, keeps this session and ends older ones', async () => {
+  const user = await testUser(sql, 'pat', 'member')
+  const older = `${SESSION_COOKIE}=${auth.mintSession(user)}`
+  const mine = `${SESSION_COOKIE}=${auth.mintSession(user)}`
+  const change = (current: string, next: string) =>
+    app.request('/api/session/password', {
+      method: 'POST',
+      headers: {
+        cookie: mine,
+        origin: ORIGIN,
+        'content-type': 'application/json',
+        'x-forwarded-for': '192.0.2.77',
+      },
+      body: JSON.stringify({ current, next }),
+    })
+
+  const wrong = await change('not my password', 'a brand new password')
+  expect(wrong.status).toBe(400)
+  expect((await wrong.json()).error).toBe('Your current password is wrong.')
+  const short = await change(PASSWORD, 'short')
+  expect(short.status).toBe(400)
+  expect((await short.json()).error).toContain('at least 12')
+
+  const right = await change(PASSWORD, 'a brand new password')
+  expect(right.status).toBe(200)
+  const fresh = /athena_session=([^;]+)/.exec(right.headers.get('set-cookie') ?? '')?.[1]
+  expect(fresh).toBeString()
+  const session = (value: string) => app.request('/api/session', { headers: { cookie: value } })
+  expect((await session(`${SESSION_COOKIE}=${fresh}`)).status).toBe(200)
+  expect((await session(older)).status).toBe(401)
+  expect((await session(mine)).status).toBe(401)
+  // Others are not affected.
+  expect((await session(cookie)).status).toBe(200)
+  const login = await auth.attempt('192.0.2.78', 'pat', 'a brand new password')
+  expect(login.ok).toBe(true)
 })
 
 test('statistics take a period of up to a year, or all time', async () => {

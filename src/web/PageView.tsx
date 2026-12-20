@@ -277,7 +277,7 @@ export function PageView({ page: initial }: { page: Page }) {
           {conflict && (
             <div className="banner conflict" role="alert">
               <span>
-                {conflict.updatedBy === 'You' ? (
+                {conflict.updatedBy === workspace.user.username ? (
                   'This page was changed in another tab while you were editing.'
                 ) : (
                   <>

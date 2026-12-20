@@ -9,10 +9,8 @@ import type postgres from 'postgres'
 import type { Sql } from './db.ts'
 import { pathSegments, slugify, uniqueSlug } from './slug.ts'
 
+/** Who made a change, as the history shows it. A user's name is their username. */
 export type Actor = { name: string; kind: 'human' | 'ai' }
-
-/** The one human user. */
-export const OWNER: Actor = { name: 'You', kind: 'human' }
 
 export type Space = { id: number; name: string; slug: string; position: number }
 

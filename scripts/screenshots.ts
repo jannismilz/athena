@@ -11,7 +11,7 @@
  * The demo content is fixed text below, so two runs give the same pictures apart from clock
  * times. `--out <dir>` writes somewhere else, for a before and after comparison.
  *
- * Environment: E2E_DATABASE_URL, E2E_PORT and E2E_PASSWORD, as in playwright.config.ts.
+ * Environment: E2E_DATABASE_URL, E2E_PORT, E2E_USERNAME and E2E_PASSWORD, as in playwright.config.ts.
  */
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -23,6 +23,7 @@ const outFlag = process.argv.indexOf('--out')
 const OUT = outFlag > 0 ? process.argv[outFlag + 1]! : join(ROOT, 'design/screenshots')
 const PORT = Number(process.env.E2E_PORT ?? 3210)
 const BASE = `http://localhost:${PORT}`
+const USERNAME = process.env.E2E_USERNAME ?? 'admin'
 const PASSWORD = process.env.E2E_PASSWORD ?? 'e2e-password-1234567'
 const WIDTHS = [1440, 1024, 390] as const
 const THEMES = ['light', 'dark'] as const
@@ -397,6 +398,7 @@ async function serverPages(browser: Browser, state: object, views: string): Prom
       const login = await anonymous.newPage()
       await login.goto(`${BASE}/login`)
       await login.screenshot({ path: join(views, `login-${theme}-${width}.png`) })
+      await login.locator('input[name=username]').fill(USERNAME)
       await login.locator('input[name=password]').fill('wrong password')
       await login.locator('button').first().click()
       await login.screenshot({ path: join(views, `login-error-${theme}-${width}.png`) })
@@ -450,7 +452,8 @@ const server = Bun.spawn(['bun', 'tests/e2e/server.ts'], {
       process.env.E2E_DATABASE_URL ?? 'postgres://athena:test@127.0.0.1:55432/athena_e2e',
     PORT: String(PORT),
     PUBLIC_URL: BASE,
-    WIKI_PASSWORD: PASSWORD,
+    ADMIN_USERNAME: USERNAME,
+    ADMIN_PASSWORD: PASSWORD,
     EMBEDDINGS_URL: 'http://127.0.0.1:9',
     TRUST_PROXY: '0',
   },
@@ -467,6 +470,7 @@ try {
   const first = await browser.newContext()
   const page = await first.newPage()
   await page.goto(`${BASE}/login`)
+  await page.locator('input[name=username]').fill(USERNAME)
   await page.locator('input[name=password]').fill(PASSWORD)
   await page.locator('button').first().click()
   await page.waitForURL(url => !url.pathname.startsWith('/login'))

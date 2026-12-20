@@ -1,9 +1,10 @@
 /**
- * The login: one password, signed session cookies and a strict rate limiter.
+ * The login: users with passwords, signed session cookies and a strict rate limiter.
  *
- * Sessions are stateless HMAC-signed cookies. The signing key mixes a random
- * secret kept in Postgres with the password, so changing the password ends
- * every session and a restart ends none.
+ * Sessions are stateless HMAC-signed cookies, `userId.expires.nonce.mac`. Each
+ * user's key mixes a random secret kept in Postgres with their password hash,
+ * so a new password ends that user's sessions, deleting a user ends them at
+ * once, and a restart ends none.
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -12,6 +13,7 @@ import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { getSetting, type Sql } from './db.ts'
 import { escapeHtml, htmlResponse, renderPage } from './html.ts'
+import { findUser, hashPassword, publicUser, type User, type UserRecord } from './users.ts'
 
 export const SESSION_COOKIE = 'athena_session'
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
@@ -24,7 +26,11 @@ const MAX_LOCK_MS = 24 * 60 * 60_000
 const GLOBAL_FAILURES_PER_HOUR = 20
 const GLOBAL_SLOW_INTERVAL_MS = 10_000
 
-export type AttemptResult = { ok: true } | { ok: false; retryAfter: number | null }
+/** The Hono apps behind the login: `c.var.user` is who is logged in. */
+export type Env = { Variables: { user: User } }
+
+export type AttemptResult =
+  { ok: true; user: UserRecord } | { ok: false; retryAfter: number | null }
 
 /** Constant-time comparison that does not leak the expected length. */
 export function secretsEqual(presented: string, expected: string): boolean {
@@ -41,16 +47,14 @@ export class Auth {
 
   private constructor(
     private readonly sql: Sql,
-    private readonly password: string,
-    private readonly key: string,
+    private readonly secret: string,
+    /** Verified for an unknown username, so it takes as long as a wrong password. */
+    private readonly dummyHash: string,
     readonly secureCookie: boolean,
     private readonly trustProxy: number,
   ) {}
 
-  static async create(
-    sql: Sql,
-    options: { password: string; publicUrl: string; trustProxy: number },
-  ): Promise<Auth> {
+  static async create(sql: Sql, options: { publicUrl: string; trustProxy: number }): Promise<Auth> {
     let secret = await getSetting(sql, 'session_secret')
     if (!secret) {
       await sql`
@@ -59,11 +63,10 @@ export class Auth {
       `
       secret = (await getSetting(sql, 'session_secret'))!
     }
-    const key = createHmac('sha256', secret).update(options.password).digest('hex')
     return new Auth(
       sql,
-      options.password,
-      key,
+      secret,
+      await hashPassword(randomBytes(16).toString('hex')),
       options.publicUrl.startsWith('https:'),
       options.trustProxy,
     )
@@ -71,28 +74,35 @@ export class Auth {
 
   // ── Sessions ────────────────────────────────────────────────────────────
 
-  mintSession(now = Date.now()): string {
-    const payload = `${now + SESSION_TTL_SECONDS * 1000}.${randomBytes(9).toString('base64url')}`
-    return `${payload}.${this.sign(payload)}`
+  mintSession(user: { id: number; passwordHash: string }, now = Date.now()): string {
+    const payload = `${user.id}.${now + SESSION_TTL_SECONDS * 1000}.${randomBytes(9).toString('base64url')}`
+    return `${payload}.${this.sign(user.passwordHash, payload)}`
   }
 
-  verifySession(value: string | undefined, now = Date.now()): boolean {
-    const [expires, nonce, mac] = (value ?? '').split('.')
-    if (!expires || !nonce || !mac) return false
-    if (!secretsEqual(mac, this.sign(`${expires}.${nonce}`))) return false
-    return Number(expires) > now
+  /** The user a session belongs to, or null when it is forged, expired or the user is gone. */
+  async verifySession(value: string | undefined, now = Date.now()): Promise<User | null> {
+    const [userId, expires, nonce, mac] = (value ?? '').split('.')
+    if (!userId || !expires || !nonce || !mac || !/^[1-9]\d{0,9}$/.test(userId)) return null
+    const user = await findUser(this.sql, { id: Number(userId) })
+    if (!user) return null
+    if (!secretsEqual(mac, this.sign(user.passwordHash, `${userId}.${expires}.${nonce}`)))
+      return null
+    if (!(Number(expires) > now)) return null
+    return publicUser(user)
   }
 
-  private sign(payload: string): string {
-    return createHmac('sha256', this.key).update(payload).digest('base64url')
+  private sign(passwordHash: string, payload: string): string {
+    const key = createHmac('sha256', this.secret).update(passwordHash).digest()
+    return createHmac('sha256', key).update(payload).digest('base64url')
   }
 
-  isLoggedIn(c: Context): boolean {
+  /** Who is logged in with this request's cookie, if anyone. */
+  user(c: Context): Promise<User | null> {
     return this.verifySession(getCookie(c, SESSION_COOKIE))
   }
 
-  startSession(c: Context): void {
-    setCookie(c, SESSION_COOKIE, this.mintSession(), {
+  startSession(c: Context, user: { id: number; passwordHash: string }): void {
+    setCookie(c, SESSION_COOKIE, this.mintSession(user), {
       httpOnly: true,
       secure: this.secureCookie,
       // Lax, so the session survives the top-level redirect from an AI client to /authorize.
@@ -128,17 +138,49 @@ export class Auth {
   // ── Password attempts ───────────────────────────────────────────────────
 
   /**
-   * Check a password against the rate limiter. 5 wrong passwords lock an
-   * address for 15 minutes, doubling up to 24 hours. After 20 failures in an
-   * hour from anywhere, one attempt per 10 seconds is accepted.
+   * Log in, behind the rate limiter. 5 failures lock an address for 15
+   * minutes, doubling up to 24 hours. After 20 failures in an hour from
+   * anywhere, one attempt per 10 seconds is accepted. Counted per address, not
+   * per username: otherwise anyone could lock a colleague out by guessing.
    */
-  attempt(ip: string, password: string, now?: number): Promise<AttemptResult> {
-    const run = this.queue.then(() => this.check(ip, password, now ?? Date.now()))
+  attempt(ip: string, username: string, password: string, now?: number): Promise<AttemptResult> {
+    return this.limited(ip, now ?? Date.now(), async () => {
+      const user = await this.verify({ username }, password)
+      if (user) await this.sql`UPDATE users SET last_login_at = now() WHERE id = ${user.id}`
+      return user
+    })
+  }
+
+  /** A logged-in user's password, asked again before changing it. Behind the same limiter. */
+  confirm(ip: string, userId: number, password: string, now?: number): Promise<AttemptResult> {
+    return this.limited(ip, now ?? Date.now(), () => this.verify({ id: userId }, password))
+  }
+
+  /** A wrong username and a wrong password take the same time: both verify a hash. */
+  private async verify(
+    by: { id: number } | { username: string },
+    password: string,
+  ): Promise<UserRecord | null> {
+    const user = await findUser(this.sql, by)
+    const ok = await Bun.password.verify(password, user?.passwordHash ?? this.dummyHash)
+    return ok && user ? user : null
+  }
+
+  private limited(
+    ip: string,
+    now: number,
+    verify: () => Promise<UserRecord | null>,
+  ): Promise<AttemptResult> {
+    const run = this.queue.then(() => this.check(ip, now, verify))
     this.queue = run.catch(() => {})
     return run
   }
 
-  private async check(ip: string, password: string, now: number): Promise<AttemptResult> {
+  private async check(
+    ip: string,
+    now: number,
+    verify: () => Promise<UserRecord | null>,
+  ): Promise<AttemptResult> {
     const [counts] = await this.sql`
       SELECT
         count(*) FILTER (WHERE ts > ${new Date(now - 3_600_000)})::int AS global_hour,
@@ -158,9 +200,10 @@ export class Auth {
       this.lastSlowAttempt = now
     }
 
-    if (secretsEqual(password, this.password)) {
+    const user = await verify()
+    if (user) {
       await this.sql`DELETE FROM login_failures WHERE ip = ${ip}`
-      return { ok: true }
+      return { ok: true, user }
     }
     await this.sql`INSERT INTO login_failures (ip, ts) VALUES (${ip}, ${new Date(now)})`
     await this.sql`DELETE FROM login_failures WHERE ts < ${new Date(now - 2 * MAX_LOCK_MS)}`
@@ -169,16 +212,29 @@ export class Auth {
 
   // ── Middleware ──────────────────────────────────────────────────────────
 
-  /** API and files answer 401; pages send the browser to the login. */
-  requireLogin(): MiddlewareHandler {
+  /** API and files answer 401; pages send the browser to the login. Sets `c.var.user`. */
+  requireLogin(): MiddlewareHandler<Env> {
     return async (c, next) => {
-      if (this.isLoggedIn(c)) return next()
+      const user = c.get('user') ?? (await this.user(c))
+      if (user) {
+        c.set('user', user)
+        return next()
+      }
       const path = c.req.path
       if (path.startsWith('/api/') || path.startsWith('/files/')) {
         return c.json({ error: 'Not logged in.' }, 401)
       }
       const target = path + new URL(c.req.url).search
       return c.redirect(`/login?next=${encodeURIComponent(target)}`, 302)
+    }
+  }
+
+  /** Behind requireLogin. */
+  requireAdmin(): MiddlewareHandler<Env> {
+    return async (c, next) => {
+      if (c.get('user')?.role !== 'admin')
+        return c.json({ error: 'Only an admin can do this.' }, 403)
+      return next()
     }
   }
 }
@@ -191,16 +247,19 @@ export function safeNext(next: string | undefined): string {
   return next
 }
 
-function loginPage(next: string, error?: string, status = 200): Response {
+function loginPage(next: string, error?: string, status = 200, username = ''): Response {
   return htmlResponse(
     renderPage(
       'Log in',
       `<h1>Athena</h1>
-      <p>Enter your password.</p>
+      <p>Log in with your username and password.</p>
       ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
       <form method="post" action="/login">
         <input type="hidden" name="next" value="${escapeHtml(next)}">
-        <input type="password" name="password" aria-label="Password" autocomplete="current-password" autofocus required>
+        <label>Username
+          <input type="text" name="username" value="${escapeHtml(username)}" autocomplete="username" autocapitalize="none" spellcheck="false" ${username ? '' : 'autofocus '}required></label>
+        <label>Password
+          <input type="password" name="password" autocomplete="current-password" ${username ? 'autofocus ' : ''}required></label>
         <div class="row"><button type="submit">Log in</button></div>
       </form>`,
     ),
@@ -211,18 +270,19 @@ function loginPage(next: string, error?: string, status = 200): Response {
 export function authRoutes(auth: Auth): Hono {
   const app = new Hono()
 
-  app.get('/login', c => {
+  app.get('/login', async c => {
     const next = safeNext(c.req.query('next'))
-    if (auth.isLoggedIn(c)) return c.redirect(next, 302)
+    if (await auth.user(c)) return c.redirect(next, 302)
     return loginPage(next)
   })
 
   app.post('/login', async c => {
     const form = await c.req.parseBody()
     const next = safeNext(String(form.next ?? ''))
-    const result = await auth.attempt(auth.clientIp(c), String(form.password ?? ''))
+    const username = String(form.username ?? '').trim()
+    const result = await auth.attempt(auth.clientIp(c), username, String(form.password ?? ''))
     if (result.ok) {
-      auth.startSession(c)
+      auth.startSession(c, result.user)
       return c.redirect(next, 303)
     }
     if (result.retryAfter !== null) {
@@ -231,11 +291,12 @@ export function authRoutes(auth: Auth): Hono {
         next,
         `Too many wrong passwords. Try again in ${result.retryAfter < 60 ? `${result.retryAfter} seconds` : `${minutes} minutes`}.`,
         429,
+        username,
       )
       response.headers.set('retry-after', String(result.retryAfter))
       return response
     }
-    return loginPage(next, 'Wrong password.', 401)
+    return loginPage(next, 'Wrong username or password.', 401, username)
   })
 
   app.post('/logout', c => {

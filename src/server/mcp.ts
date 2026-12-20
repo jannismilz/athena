@@ -9,6 +9,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { GuardedWiki } from './access.ts'
+import type { Env } from './auth.ts'
 import {
   deleteClient,
   listClients,
@@ -39,6 +40,16 @@ async function authenticate(services: Services, c: Context): Promise<AiLogin | n
   const token = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1]
   if (!token) return null
   return (await verifyAccessToken(services.sql, token)) ?? (await verifyToken(services.sql, token))
+}
+
+/**
+ * AI logins have no user yet, so their calls count in the statistics of the
+ * first admin, the only user there is. Plan 14 gives every AI login its user
+ * and removes this.
+ */
+async function firstAdminId(services: Services): Promise<number> {
+  const [row] = await services.sql`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`
+  return Number(row?.id ?? 0)
 }
 
 /** /mcp and the OAuth routes. They check their own credentials. */
@@ -89,6 +100,7 @@ export function mcpRoutes(services: Services): Hono {
       search: (query, limit) => searchPages(services, query, limit, wiki.readable),
       wiki,
       actor: { name: login.name, kind: 'ai' },
+      userId: await firstAdminId(services),
     })
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -107,9 +119,9 @@ export function mcpRoutes(services: Services): Hono {
 }
 
 /** Managing AI access (named tokens, OAuth clients). Mounted under /api, behind the login. */
-export function aiAccessRoutes(services: Services): Hono {
+export function aiAccessRoutes(services: Services): Hono<Env> {
   const { sql } = services
-  const app = new Hono()
+  const app = new Hono<Env>()
 
   app.get('/ai/tokens', async c => c.json(await listTokens(sql)))
 

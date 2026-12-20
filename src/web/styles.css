@@ -713,6 +713,10 @@ button.tree-toggle:hover {
   margin: 0 0 16px;
   color: var(--text-2);
 }
+/* Otherwise the rule above, more specific than .error, makes errors in a dialog grey. */
+.modal p.error {
+  color: var(--critical);
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -1833,6 +1837,11 @@ a.list-main:hover .list-title {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .secret code {
   flex: 1;

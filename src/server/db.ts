@@ -44,6 +44,17 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
         value text NOT NULL
       );
 
+      CREATE TABLE users (
+        id            serial PRIMARY KEY,
+        username      text        NOT NULL,
+        password_hash text        NOT NULL,
+        role          text        NOT NULL CHECK (role IN ('admin', 'member')),
+        created_at    timestamptz NOT NULL DEFAULT now(),
+        last_login_at timestamptz
+      );
+      -- Unique without regard to case, so "Anna" and "anna" cannot both exist.
+      CREATE UNIQUE INDEX users_username_idx ON users (lower(username));
+
       CREATE TABLE spaces (
         id         serial PRIMARY KEY,
         name       text        NOT NULL,
@@ -151,6 +162,8 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
       CREATE TABLE events (
         id              bigserial PRIMARY KEY,
         ts              timestamptz NOT NULL DEFAULT now(),
+        -- Whose statistics the row counts in. A deleted user's activity goes with them.
+        user_id         integer     NOT NULL REFERENCES users (id) ON DELETE CASCADE,
         actor           text        NOT NULL,
         tool            text        NOT NULL,
         page_path       text,
@@ -199,7 +212,7 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
 ]
 
 /** Arbitrary but fixed: identifies Athena's migration lock within Postgres. */
-const MIGRATION_LOCK_ID = 8_274_120
+export const MIGRATION_LOCK_ID = 8_274_120
 
 export async function migrate(sql: Sql): Promise<string[]> {
   return sql.begin(async tx => {
