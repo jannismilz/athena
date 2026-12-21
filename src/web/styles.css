@@ -457,6 +457,12 @@ button.tree-toggle:hover {
 .tree-add:focus-visible {
   opacity: 1;
 }
+/* A touch screen has no hover, so the button would be there but invisible. */
+@media (hover: none) {
+  .tree-add {
+    opacity: 1;
+  }
+}
 .tree-add:hover {
   background: var(--hover);
   color: var(--text);
@@ -2299,6 +2305,9 @@ a.list-main:hover .list-title {
     border-right: 0;
     border-bottom: 1px solid var(--border);
     padding: var(--space-4) var(--space-2);
+    /* The diff below stays in reach of a tap on a version. */
+    max-height: 40vh;
+    overflow-y: auto;
   }
   .history-diff {
     padding: var(--space-4) var(--space-4) var(--space-8);

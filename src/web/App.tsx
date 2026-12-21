@@ -53,6 +53,15 @@ export function App() {
       setLoadError(errorText(error))
     }
   }, [])
+  // Someone else may have added you to a space, removed you or changed your level. Coming
+  // back to the tab asks again, so that needs no reload.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void reloadSpaces()
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => document.removeEventListener('visibilitychange', refresh)
+  }, [reloadSpaces])
   // Who you are, loaded with the spaces. A username cannot change, so once is enough.
   const loadUser = useCallback(async () => {
     try {

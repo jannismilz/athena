@@ -16,7 +16,15 @@ const MAX_WAIT_MS = 5000
 const RETRY_MS = 5000
 const DRAFT_MS = 300
 
-const draftKey = (pageId: number) => `athena.draft.${pageId}`
+const DRAFT_PREFIX = 'athena.draft.'
+const draftKey = (pageId: number) => `${DRAFT_PREFIX}${pageId}`
+
+/** On logout: the next person at this browser must not be offered your unsaved text. */
+export function clearDrafts(): void {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(DRAFT_PREFIX)) localStorage.removeItem(key)
+  }
+}
 
 export function readDraft(pageId: number): Draft | null {
   try {

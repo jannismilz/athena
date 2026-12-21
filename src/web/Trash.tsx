@@ -18,10 +18,9 @@ export function Trash() {
     void load()
   }, [load])
 
-  const act = async (work: () => Promise<unknown>, done: string) => {
+  const act = async (work: () => Promise<string>) => {
     try {
-      await work()
-      notify(done)
+      notify(await work())
       await Promise.all([load(), reloadPages()])
     } catch (e) {
       notify(errorText(e), { error: true })
@@ -31,8 +30,8 @@ export function Trash() {
   const restore = (item: TrashItem) =>
     act(async () => {
       const page = await api.restoreTrash(item.id)
-      notify(`Restored to ${page.path}`)
-    }, 'Restored')
+      return `Restored to ${page.path}`
+    })
 
   const purge = async (item: TrashItem) => {
     const ok = await confirm(
@@ -40,7 +39,12 @@ export function Trash() {
       `“${item.title}”${item.subpages ? ` and its ${item.subpages} subpage${item.subpages === 1 ? '' : 's'}` : ''} and the whole history will be gone. This cannot be undone.`,
       { action: 'Delete for good', danger: true },
     )
-    if (ok) await act(() => api.purgeTrash(item.id), 'Deleted for good')
+    if (ok) {
+      await act(async () => {
+        await api.purgeTrash(item.id)
+        return 'Deleted for good'
+      })
+    }
   }
 
   const empty = async () => {
@@ -51,7 +55,12 @@ export function Trash() {
         : 'Every page in the trash of the spaces you can write in, and its history, will be gone. Pages of spaces you can only read stay. This cannot be undone.',
       { action: 'Empty trash', danger: true },
     )
-    if (ok) await act(() => api.emptyTrash(), 'Trash emptied')
+    if (ok) {
+      await act(async () => {
+        await api.emptyTrash()
+        return 'Trash emptied'
+      })
+    }
   }
 
   // Empty trash empties only what you can write; with nothing of that, it has nothing to do.

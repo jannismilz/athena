@@ -5,6 +5,7 @@ import { describeAccess } from '../shared/access.ts'
 import { MIN_PASSWORD_LENGTH } from '../shared/users.ts'
 import { AiLoginDialog } from './AiLoginDialog.tsx'
 import { type AiLoginInput, api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
+import { clearDrafts } from './saver.ts'
 import { setTheme, useThemeSetting } from './theme.ts'
 import { confirm, copyText, fullTime, Modal, notify, timeAgo } from './ui.tsx'
 import { useWorkspace } from './workspace.ts'
@@ -62,7 +63,7 @@ function Session() {
         <button type="button" className="button" onClick={() => setChanging(true)}>
           Change password
         </button>
-        <form method="post" action="/logout">
+        <form method="post" action="/logout" onSubmit={clearDrafts}>
           <button type="submit" className="button">
             Log out
           </button>

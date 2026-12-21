@@ -10,6 +10,7 @@ import { type Command, pageCommands } from './commands.ts'
 import { createPage } from './PageTree.tsx'
 import { type AppActions, allCommands, type Entry, paletteResults, parseQuery } from './palette.ts'
 import { navigate, pageHref, pathFromHref, useLocation } from './router.tsx'
+import { clearDrafts } from './saver.ts'
 import { createSpace, deleteSpace, leaveSpace, renameSpace } from './spaceActions.ts'
 import { setTheme } from './theme.ts'
 import { Modal, notify } from './ui.tsx'
@@ -17,6 +18,7 @@ import { useWorkspace } from './workspace.ts'
 
 /** A real form post, as the settings page sends: the server ends the session. */
 function logOut(): void {
+  clearDrafts()
   const form = document.createElement('form')
   form.method = 'post'
   form.action = '/logout'

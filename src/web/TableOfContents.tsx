@@ -9,9 +9,9 @@ import { scrollToHeading, useHeadings } from './headings.ts'
 
 export function TableOfContentsView({ editor }: ReactNodeViewProps) {
   const list = useHeadings(editor)
-  // Only the print view is read-only. On paper the entries are plain text, and an empty list
-  // is nothing at all.
-  const onPaper = !editor.isEditable
+  // On paper the entries are plain text, and an empty list is nothing at all. A page you can
+  // only read is not editable either, but its entries still jump to their heading.
+  const onPaper = !!editor.view.dom.closest('.print')
   if (onPaper && !list.length) {
     return <NodeViewWrapper className="toc" contentEditable={false} hidden />
   }
