@@ -11,6 +11,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import packageJson from '../../package.json' with { type: 'json' }
 import { limitAccess } from '../shared/access.ts'
 import { ASK_TO_ALLOW, ASK_USER_OWNER, GuardedWiki } from './access.ts'
 import type { Env } from './auth.ts'
@@ -98,7 +99,7 @@ export function mcpRoutes(services: Services): Hono {
       askOwner: ASK_USER_OWNER,
     })
     const server = new McpServer(
-      { name: 'athena', version: '2.0.0' },
+      { name: 'athena', version: packageJson.version },
       { instructions: instructionsFor(wiki) },
     )
     registerTools(server, {
