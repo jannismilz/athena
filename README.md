@@ -201,6 +201,22 @@ To try it on your own machine, set `PUBLIC_URL=http://localhost:3000` and add a 
 > Dokploy, deploy it as a new app and the old one stays untouched. With plain Docker Compose
 > both are the project `athena`, so stop v1 first.
 
+**Without building.** Each release is published as `ghcr.io/jannismilz/athena`, for amd64 and
+arm64. You still need the checkout for the compose file and `.env`. Pull the image and use it for
+the `wiki` service in a `docker-compose.override.yml`:
+
+```bash
+docker pull ghcr.io/jannismilz/athena:2
+```
+
+```yaml
+services:
+  wiki:
+    image: ghcr.io/jannismilz/athena:2
+```
+
+`2` moves with each 2.x release. Name a full version such as `2.0.0` to stay on one.
+
 For a real server, see [Deploy to a server](#deploy-to-a-server).
 
 ## Connect your AI
@@ -654,6 +670,26 @@ Colors, type sizes, spacing and radii live in `design/tokens.json`, for the app,
 the website and the login pages alike. After changing it, run `bun run tokens`.
 `bun run screenshots` takes the pictures in this README again; it needs the
 test database and Playwright's Chromium. See [design/README.md](design/README.md).
+
+### Release
+
+```bash
+# set "version" in package.json, commit, then
+git tag v2.0.0
+git push origin v2.0.0
+```
+
+The tag starts `.github/workflows/release.yml`. It runs every CI job on the tagged commit, stops
+if the tag is not `v` plus `version` from `package.json`, and pushes the image to
+`ghcr.io/jannismilz/athena` for amd64 and arm64. `v2.3.1` becomes the image tags `2.3.1`, `2.3`,
+`2` and `latest`. A prerelease such as `v2.4.0-rc.1` becomes only `2.4.0-rc.1`. A release made in
+the GitHub UI creates its tag and starts the same run.
+
+- **Once, after the first push:** the package starts private. On GitHub, open the profile's
+  **Packages** tab, then `athena`, **Package settings**, **Change visibility**, **Public**. No
+  workflow can do this, and until then a pull without a login is denied.
+- `latest` goes to the tag pushed last, not to the highest version.
+- Don't push a tag twice: the second run overwrites the image tags. Bump the version instead.
 
 ## License
 

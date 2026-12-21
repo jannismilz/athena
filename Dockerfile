@@ -1,6 +1,8 @@
 # Athena: one image that serves the wiki, API, MCP server, indexer and statistics.
 
-FROM oven/bun:1.4-alpine AS deps
+# deps and web run on the build machine's own platform: dist/ is the same files for every image.
+# The final stage takes node_modules from prod-deps, which runs on the target platform.
+FROM --platform=$BUILDPLATFORM oven/bun:1.4-alpine AS deps
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
