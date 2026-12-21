@@ -24,6 +24,7 @@ import {
   setPassword,
   updateUser,
 } from './users.ts'
+import { getWidths, setDefaultWidth } from './widths.ts'
 
 const id = (value: string): number => {
   const n = Number(value)
@@ -84,7 +85,17 @@ export function apiRoutes(services: Services): Hono<Env> {
 
   // ── Who you are ─────────────────────────────────────────────────────────
 
-  app.get('/session', c => c.json({ user: c.var.user }))
+  /** You, and the page width you read with. */
+  app.get('/session', async c =>
+    c.json({ user: c.var.user, widths: await getWidths(sql, c.var.user.id) }),
+  )
+
+  /** Your default page width, kept with your account. Answers with all your widths. */
+  app.put('/widths/default', async c => {
+    const { width } = await body(c.req.raw, z.object({ width: z.enum(['normal', 'full']) }))
+    await setDefaultWidth(sql, c.var.user.id, width)
+    return c.json(await getWidths(sql, c.var.user.id))
+  })
 
   /**
    * Asks for the current password, behind the login's rate limiter. The new

@@ -204,7 +204,18 @@ test('/api/session answers who is logged in', async () => {
   const response = await app.request('/api/session', { headers: { cookie } })
   expect(await response.json()).toEqual({
     user: { id: admin.id, username: 'admin', role: 'admin' },
+    widths: { default: 'normal' },
   })
+})
+
+test('the default page width is kept with the account', async () => {
+  const set = (width: unknown) => app.request('/api/widths/default', json('PUT', { width }))
+  expect(await (await set('full')).json()).toEqual({ default: 'full' })
+  const session = await (await app.request('/api/session', { headers: { cookie } })).json()
+  expect(session.widths).toEqual({ default: 'full' })
+  expect((await set('wide')).status).toBe(400)
+  expect((await set(null)).status).toBe(400)
+  await set('normal')
 })
 
 test('a page saved through the API has the username as author', async () => {
@@ -422,6 +433,13 @@ describe('space access', () => {
       anna: 200,
       ben: 403,
       cara: 404,
+    },
+    // Your own width: everyone has one.
+    'PUT /api/widths/default': {
+      run: n => as(n, 'PUT', '/api/widths/default', { width: 'normal' }),
+      anna: 200,
+      ben: 200,
+      cara: 200,
     },
     'GET /api/users/names': {
       run: n => as(n, 'GET', '/api/users/names'),

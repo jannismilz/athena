@@ -235,9 +235,14 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
     sql: `ALTER TABLE login_failures ADD COLUMN account text NOT NULL DEFAULT '';`,
   },
   {
-    // A page's own width, the same for everyone who opens it. NULL follows each reader's setting.
     name: '006_page_width',
-    sql: `ALTER TABLE pages ADD COLUMN width text CHECK (width IN ('normal', 'full'));`,
+    sql: `
+      -- A page's own width, the same for everyone who opens it. NULL follows each reader's default.
+      ALTER TABLE pages ADD COLUMN width text CHECK (width IN ('normal', 'full'));
+      -- Each user's default, for every page without a width of its own.
+      ALTER TABLE users ADD COLUMN page_width text NOT NULL DEFAULT 'normal'
+        CHECK (page_width IN ('normal', 'full'));
+    `,
   },
 ]
 

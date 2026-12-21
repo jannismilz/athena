@@ -1,31 +1,53 @@
 /**
- * The reader's page width: how wide a page's text is when the page has no width of its own.
- * Kept in localStorage and mirrored to `data-width` on the root element, so every view that
- * shows it hears of a change. A page's own width (`Page.width`) wins over it.
+ * The page width you read with, kept with your account so it follows you to every browser:
+ * your default for every page. The session brings it; a change shows at once and is saved in the
+ * background, and put back if the save fails. A page's own width (`Page.width`) wins over it.
  */
 
 import { useSyncExternalStore } from 'react'
-import type { PageWidth } from './api.ts'
+import { api, errorText, type PageWidth, type Widths } from './api.ts'
+import { notify } from './ui.tsx'
 
 export type Width = PageWidth
-const WIDTH_KEY = 'athena.width'
 
-export function currentWidth(): Width {
-  return localStorage.getItem(WIDTH_KEY) === 'full' ? 'full' : 'normal'
+let widths: Widths = { default: 'normal' }
+const listeners = new Set<() => void>()
+/** Counts the saves, so only the answer to the latest one replaces what is shown. */
+let saves = 0
+
+function show(next: Widths): void {
+  widths = next
+  for (const listener of listeners) listener()
 }
 
-export function setWidth(width: Width): void {
-  localStorage.setItem(WIDTH_KEY, width)
-  document.documentElement.dataset.width = width
+/** From the session, before the first page opens. */
+export function initWidths(next: Widths): void {
+  show(next)
+}
+
+async function save(next: Widths, request: () => Promise<Widths>): Promise<void> {
+  const before = widths
+  const seq = ++saves
+  show(next)
+  try {
+    const saved = await request()
+    if (seq === saves) show(saved)
+  } catch (error) {
+    if (seq === saves) show(before)
+    notify(errorText(error), { error: true })
+  }
+}
+
+export function setWidth(width: Width): Promise<void> {
+  return save({ ...widths, default: width }, () => api.setDefaultWidth(width))
 }
 
 function subscribe(onChange: () => void): () => void {
-  const observer = new MutationObserver(onChange)
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-width'] })
-  return () => observer.disconnect()
+  listeners.add(onChange)
+  return () => listeners.delete(onChange)
 }
 
-/** The setting, kept current when the page menu, the palette or the settings change it. */
+/** Your default, kept current when the settings change it. */
 export function useWidth(): Width {
-  return useSyncExternalStore(subscribe, currentWidth)
+  return useSyncExternalStore(subscribe, () => widths.default)
 }

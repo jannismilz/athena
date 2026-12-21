@@ -19,6 +19,7 @@ import type { Member, MemberLevel, SpaceMembers } from '../server/spaces.ts'
 import type { Stats } from '../server/stats.ts'
 import type { NamedToken } from '../server/tokens.ts'
 import type { Role, User, UserRow } from '../server/users.ts'
+import type { Widths } from '../server/widths.ts'
 import type { Access } from '../shared/access.ts'
 
 /** A space with what you can do there: your level, and whether you own it. */
@@ -42,6 +43,7 @@ export type {
   UserRow,
   Version,
   VersionSummary,
+  Widths,
 }
 
 /** An answer the server gave with an error status. */
@@ -108,7 +110,8 @@ export type AiLoginInput = { name: string; access: Access }
 export type UploadedFile = { id: string; name: string; mime: string; size: number; url: string }
 
 export const api = {
-  session: () => get<{ user: User }>('/session'),
+  session: () => get<{ user: User; widths: Widths }>('/session'),
+  setDefaultWidth: (width: PageWidth) => request<Widths>('PUT', '/widths/default', { width }),
   /** Ends your other sessions; this browser gets a new one. */
   changePassword: (current: string, next: string) =>
     request<{ ok: true }>('POST', '/session/password', { current, next }),

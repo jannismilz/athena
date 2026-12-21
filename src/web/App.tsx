@@ -24,6 +24,7 @@ import { createSpace } from './spaceActions.ts'
 import { Trash } from './Trash.tsx'
 import { Users } from './Users.tsx'
 import { UiHost } from './ui.tsx'
+import { initWidths } from './width.ts'
 import {
   canWriteIn,
   LAST_PATH_KEY,
@@ -65,7 +66,10 @@ export function App() {
   // Who you are, loaded with the spaces. A username cannot change, so once is enough.
   const loadUser = useCallback(async () => {
     try {
-      setUser((await api.session()).user)
+      const session = await api.session()
+      // Before the user, so the first page already opens at your width.
+      initWidths(session.widths)
+      setUser(session.user)
     } catch (error) {
       setLoadError(errorText(error))
     }

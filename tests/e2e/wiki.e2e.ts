@@ -234,12 +234,24 @@ test('Full width is kept on the page, beside the save status, and wins over the 
   await expect(body).toHaveAttribute('data-width', 'normal')
   expect((await column.boundingBox())!.width).toBe(normal)
 
-  // The setting widens the pages without a width of their own.
+  // The setting widens the pages without a width of their own, in every browser you use.
   await page.goto('/settings')
   const setting = page.getByRole('radiogroup', { name: 'Page width' })
   await setting.getByRole('radio', { name: 'Full' }).click()
   await page.goto(`/p/${other.path}`)
   await expect(body).toHaveAttribute('data-width', 'full')
+  const another = await page
+    .context()
+    .browser()!
+    .newContext({
+      storageState: await page.context().storageState(),
+    })
+  const there = await another.newPage()
+  await there.goto('/settings')
+  await expect(
+    there.getByRole('radiogroup', { name: 'Page width' }).getByRole('radio', { name: 'Full' }),
+  ).toHaveAttribute('aria-checked', 'true')
+  await another.close()
 
   // A page set to Normal stays normal under Full, from the menu too.
   await page.goto(`/p/${created.path}`)
@@ -252,4 +264,12 @@ test('Full width is kept on the page, beside the save status, and wins over the 
   await expect(page.locator('.tiptap')).toBeVisible()
   await expect(body).toHaveAttribute('data-width', 'normal')
   expect((await column.boundingBox())!.width).toBe(normal)
+
+  // The default is the account's: the tests after this one start from Normal.
+  await page.goto('/settings')
+  await setting.getByRole('radio', { name: 'Normal' }).click()
+  await expect(setting.getByRole('radio', { name: 'Normal' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
 })
