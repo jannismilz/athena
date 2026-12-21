@@ -158,4 +158,4 @@ edit and reload, an AI conflict, and print. v1's tests move over with their code
   login. If it fails in phase 0, we write the routes ourselves.
 - **Speed.** Normalizing a 30 KB page took about 0.4 seconds in a first run. If it blocks other requests,
   it moves to a worker.
-- **ARM hosts.** v1 documents the TEI image as amd64 only, so the OpenAI-compatible option stays.
+- **ARM hosts.** The TEI image is amd64 only. TEI is the only embedding service, so ARM runs it emulated.

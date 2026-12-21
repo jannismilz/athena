@@ -1,6 +1,5 @@
 /**
- * Embedding client for the bundled TEI container or any OpenAI-compatible
- * endpoint.
+ * Embedding client for the bundled TEI container.
  *
  * No retries here: the indexer backs off on its own, and a search would
  * rather answer with keyword results at once than wait.
@@ -18,8 +17,6 @@ const BATCH_TIMEOUT_MS = 60_000
 export type EmbeddingsOptions = {
   url: string
   model: string
-  provider: 'tei' | 'openai'
-  apiKey?: string
 }
 
 export class Embeddings {
@@ -56,28 +53,17 @@ export class Embeddings {
   }
 
   private async request(texts: string[], timeoutMs: number): Promise<number[][]> {
-    const openai = this.options.provider === 'openai'
-    const headers: Record<string, string> = { 'content-type': 'application/json' }
-    if (this.options.apiKey) headers.authorization = `Bearer ${this.options.apiKey}`
-    const response = await fetch(`${this.url}${openai ? '/v1/embeddings' : '/embed'}`, {
+    const response = await fetch(`${this.url}/embed`, {
       method: 'POST',
-      headers,
-      body: JSON.stringify(
-        openai ? { model: this.options.model, input: texts } : { inputs: texts, truncate: true },
-      ),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ inputs: texts, truncate: true }),
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
       throw new Error(`embeddings answered HTTP ${response.status}: ${detail.slice(0, 200)}`)
     }
-    const payload = (await response.json()) as unknown
-    const vectors = openai
-      ? // The spec allows results out of order; `index` is authoritative.
-        ((payload as { data?: Array<{ index: number; embedding: number[] }> }).data ?? [])
-          .toSorted((a, b) => a.index - b.index)
-          .map(item => item.embedding)
-      : (payload as number[][])
+    const vectors = (await response.json()) as number[][]
     const valid =
       Array.isArray(vectors) &&
       vectors.length === texts.length &&
@@ -88,10 +74,5 @@ export class Embeddings {
 }
 
 export function embeddingsFor(config: Config): Embeddings {
-  return new Embeddings({
-    url: config.EMBEDDINGS_URL,
-    model: config.EMBEDDINGS_MODEL,
-    provider: config.EMBEDDINGS_PROVIDER,
-    apiKey: config.EMBEDDINGS_API_KEY,
-  })
+  return new Embeddings({ url: config.EMBEDDINGS_URL, model: config.EMBEDDINGS_MODEL })
 }

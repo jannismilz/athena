@@ -402,19 +402,11 @@ Search by meaning always has a nearest page, however unrelated, so with the
 default model a passage must score at least 0.78 and be within 0.05 of the best
 one to count. Statistics list a search as one that found nothing when no page
 had all its words and the best passage stayed below 0.82. These values were
-measured for `multilingual-e5-small`; other models skip them.
+measured for `multilingual-e5-small`.
 
 If TEI is down, saving and keyword search keep working, and the indexer catches
-up once it is back. Changing `EMBEDDINGS_MODEL` re-indexes every page.
-
-TEI's image is amd64 only. On ARM, point Athena at any OpenAI-compatible
-endpoint, such as Ollama, and remove the `tei` service:
-
-```bash
-EMBEDDINGS_PROVIDER=openai
-EMBEDDINGS_URL=http://ollama:11434
-EMBEDDINGS_MODEL=nomic-embed-text
-```
+up once it is back. TEI's image is amd64; an ARM host runs it emulated, which
+works but is slower.
 
 ### Deploy to a server
 

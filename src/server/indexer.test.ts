@@ -15,7 +15,7 @@ const sql = await testDatabase()
 const pages = new PageService(sql, { normalize: s => s })
 const owner = await testUser(sql)
 const fake = startFakeEmbeddings()
-const embeddings = new Embeddings({ url: fake.url, model: MODEL, provider: 'tei' })
+const embeddings = new Embeddings({ url: fake.url, model: MODEL })
 let space: Space
 
 afterAll(() => fake.stop())

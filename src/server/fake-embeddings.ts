@@ -61,17 +61,13 @@ export function startFakeEmbeddings(port = 0): FakeEmbeddings {
     port,
     hostname: '127.0.0.1',
     async fetch(request) {
-      const path = new URL(request.url).pathname
-      if (request.method !== 'POST' || (path !== '/embed' && path !== '/v1/embeddings')) {
+      if (request.method !== 'POST' || new URL(request.url).pathname !== '/embed') {
         return new Response('not found', { status: 404 })
       }
       if (fake.failing) return new Response('model not loaded', { status: 503 })
-      const body = (await request.json()) as { inputs?: string[]; input?: string[] }
-      const texts = body.inputs ?? body.input ?? []
+      const texts = ((await request.json()) as { inputs?: string[] }).inputs ?? []
       fake.received.push(...texts)
-      const vectors = texts.map(fakeVector)
-      if (path === '/embed') return Response.json(vectors)
-      return Response.json({ data: vectors.map((embedding, index) => ({ index, embedding })) })
+      return Response.json(texts.map(fakeVector))
     },
   })
   fake.url = `http://127.0.0.1:${server.port}`

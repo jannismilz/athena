@@ -17,9 +17,6 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1),
   EMBEDDINGS_URL: z.string().default('http://tei:80'),
   EMBEDDINGS_MODEL: z.string().default('intfloat/multilingual-e5-small'),
-  // 'tei' is the bundled container. 'openai' is any OpenAI-compatible endpoint.
-  EMBEDDINGS_PROVIDER: z.enum(['tei', 'openai']).default('tei'),
-  EMBEDDINGS_API_KEY: z.string().default(''),
   // How many reverse proxies sit in front. With 1, the client address is the
   // last X-Forwarded-For entry, which the proxy wrote and a client cannot forge.
   TRUST_PROXY: z.coerce.number().int().min(0).default(1),
