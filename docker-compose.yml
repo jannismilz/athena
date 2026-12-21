@@ -1,7 +1,12 @@
 # Athena: the wiki, the embedding model and Postgres.
 #
-#   cp .env.example .env   # three values
+#   curl -fsSLO https://raw.githubusercontent.com/jannismilz/athena/main/docker-compose.yml
+#   curl -fsSL -o .env https://raw.githubusercontent.com/jannismilz/athena/main/.env.example
+#   $EDITOR .env           # three values
 #   docker compose up -d
+#
+# This file and .env are all an installation needs: the wiki is the released image
+# ghcr.io/jannismilz/athena. To build it from a checkout instead, add docker-compose.build.yml.
 #
 # No container publishes a port. A reverse proxy forwards your domain to
 # wiki:3000; on Dokploy, add the domain to the service "wiki" and nothing else.
@@ -40,7 +45,10 @@ services:
       - tei:/data
 
   wiki:
-    build: .
+    # "2" moves with each 2.x release, and every "up" looks for a newer one.
+    # ATHENA_VERSION=2.0.0 stays on one release.
+    image: ghcr.io/jannismilz/athena:${ATHENA_VERSION:-2}
+    pull_policy: always
     restart: unless-stopped
     depends_on:
       postgres:

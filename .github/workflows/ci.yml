@@ -99,5 +99,6 @@ jobs:
           sed -i 's/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=ci-password-0123/' .env
           sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' .env
           docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.build.yml config --quiet
           echo "no container may publish a port"
           test "$(docker compose config | grep -c published)" -eq 0
