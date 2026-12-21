@@ -38,8 +38,8 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
             </MenuItem>
           ))}
           <hr />
-          <MenuItem onSelect={() => createSpace(reloadSpaces)}>New space…</MenuItem>
           {space && <MenuItem onSelect={() => openMembers(space)}>Members…</MenuItem>}
+          <MenuItem onSelect={() => createSpace(reloadSpaces)}>New space…</MenuItem>
           {space?.owner && (
             <>
               <MenuItem onSelect={() => renameSpace(space, reloadSpaces)}>
