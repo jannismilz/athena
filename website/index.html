@@ -343,7 +343,7 @@ img, svg { display: block; max-width: 100%; height: auto; }
   flex-direction: column;
   justify-content: center;
   gap: var(--space-1);
-  /* All six the same height, so the titles line up across a row. */
+  /* All the same height, so the titles line up across a row. */
   height: 148px;
   padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--border);
@@ -663,6 +663,28 @@ pre .comment { color: var(--code-comment); font-style: italic; }
             <div class="row"><span>queue retry policy</span><span class="num">6</span></div>
             <div class="row"><span>mqtt broker credentials</span><span class="num">4</span></div>
             <div class="row"><span>restore procedure</span><span class="num">3</span></div>
+          </dd>
+        </div>
+        <div>
+          <dt>Share a space</dt>
+          <dd>Every user has their own spaces and adds others to read, or to read and write.
+              Nobody else knows a space exists, admins included. Accounts are made by an
+              admin; nobody can sign up.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="row"><span><b>anna</b></span><span class="dim">Owner</span></div>
+            <div class="row picked"><span><b>ben</b></span><span class="chip">Read and write</span></div>
+            <div class="row"><span><b>carl</b></span><span class="chip">Read</span></div>
+          </dd>
+        </div>
+        <div>
+          <dt>Permissions per AI</dt>
+          <dd>Each AI login belongs to one user and gets a level: no access, read, or read and
+              write, for all spaces and with exceptions per space. It can never do more than
+              its user.</dd>
+          <dd class="spec" aria-hidden="true">
+            <div class="row"><span><b>Claude</b> <span class="chip">AI</span></span><span class="dim">All spaces: read</span></div>
+            <div class="row picked"><span>Work</span><span class="chip">Read and write</span></div>
+            <div class="row"><span>Private</span><span class="chip">No access</span></div>
           </dd>
         </div>
         <div>

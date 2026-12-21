@@ -58,6 +58,18 @@ yourself.
   </tr>
   <tr>
     <td valign="top">
+      <b>Share a space</b><br>
+      Every user has their own spaces and adds others to read, or to read and write. Nobody
+      else knows a space exists, admins included. Accounts are made by an admin.
+    </td>
+    <td valign="top">
+      <b>Statistics with an opinion</b><br>
+      Past the page counts they list the searches that found nothing, which AI did what, and
+      the state of the search index.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
       <b>Permissions per space</b><br>
       Each AI login has a name and a level: no access, read, or read and write. Set one for all
       spaces and exceptions per space. A space an AI may not see does not exist for it.
@@ -340,7 +352,7 @@ reach.
 For example: read everything, write in Work, never see Private. New spaces use
 the level for all spaces, so only an AI with *Read and write* there can create
 spaces, and a space it creates belongs to its user. Moving a page needs write
-access on both sides. Logins from before permissions existed keep full access.
+access on both sides.
 
 The history names each change after the login's name at the time and its user,
 such as `Cursor (anna)`, never after something the AI typed. Two users can both
