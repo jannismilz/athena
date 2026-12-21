@@ -299,3 +299,22 @@ test("Full width is each user's own for a page, beside the save status, and wins
     'true',
   )
 })
+
+test('on a phone the bar with the drawer stays at the top, the page bar under it', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 700 })
+  const text = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}.`).join('\n\n')
+  await openNewPage(page, 'Phone scroll', `${text}\n`)
+  const mobileBar = page.locator('.mobile-bar')
+  const pageBar = page.locator('.page-bar')
+
+  await page.evaluate(() => window.scrollTo(0, 600))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(600)
+  const bar = (await mobileBar.boundingBox())!
+  expect(bar.y).toBe(0)
+  expect((await pageBar.boundingBox())!.y).toBe(bar.height)
+
+  await page.getByRole('button', { name: 'Open sidebar' }).click()
+  await expect(page.locator('.app')).toHaveClass(/sidebar-open/)
+})

@@ -155,6 +155,8 @@
   /* The text column: about 74 characters a line at --text-base. */
   --measure: 580px;
   --bar: 48px;
+  /* The drawer's bar above the page on a phone; none on a wider screen. */
+  --mobile-bar: 0px;
 }
 
 /* ═══ 2. Base ═════════════════════════════════════════════════════════════════════════ */
@@ -514,6 +516,9 @@ button.tree-toggle:hover {
 }
 
 @media (max-width: 760px) {
+  :root {
+    --mobile-bar: 44px;
+  }
   .sidebar {
     transform: translateX(-100%);
     transition: transform 0.18s ease;
@@ -537,11 +542,15 @@ button.tree-toggle:hover {
   .main-wrap {
     margin-left: 0;
   }
+  /* Stays at the top, so the drawer and the palette are in reach anywhere down a page. */
   .mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 44px;
+    height: var(--mobile-bar);
     padding: 0 8px;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
@@ -1084,7 +1093,7 @@ button.tree-toggle:hover {
   font-weight: 600;
   letter-spacing: -0.01em;
   margin: 1.6em 0 0.4em;
-  scroll-margin-top: calc(var(--bar) + var(--space-4));
+  scroll-margin-top: calc(var(--mobile-bar) + var(--bar) + var(--space-4));
 }
 .prose h1 {
   font-size: 1.6em;
@@ -1660,7 +1669,8 @@ span.code-block-language {
 
 .page-bar {
   position: sticky;
-  top: 0;
+  /* Below the mobile bar, which sticks too. */
+  top: var(--mobile-bar);
   z-index: 10;
   display: flex;
   align-items: center;
