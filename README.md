@@ -688,22 +688,26 @@ test database and Playwright's Chromium. See [design/README.md](design/README.md
 ### Release
 
 ```bash
-# set "version" in package.json, commit, then
 git tag v2.0.0
 git push origin v2.0.0
 ```
 
-The tag starts `.github/workflows/release.yml`. It runs every CI job on the tagged commit, stops
-if the tag is not `v` plus `version` from `package.json`, and pushes the image to
+The tag decides the version; nobody sets `version` in `package.json` by hand. The tag starts
+`.github/workflows/release.yml`. It runs every CI job on the tagged commit, writes the tag's
+version into the image's `package.json`, and pushes the image to
 `ghcr.io/jannismilz/athena` for amd64 and arm64. `v2.3.1` becomes the image tags `2.3.1`, `2.3`,
 `2` and `latest`. A prerelease such as `v2.4.0-rc.1` becomes only `2.4.0-rc.1`. A release made in
 the GitHub UI creates its tag and starts the same run.
+
+After the push, the workflow commits the version to `package.json` on `main`, so pull before
+your next commit. It skips this for a prerelease and for a tag below the version `main` already
+has.
 
 - **Once, after the first push:** the package starts private. On GitHub, open the profile's
   **Packages** tab, then `athena`, **Package settings**, **Change visibility**, **Public**. No
   workflow can do this, and until then a pull without a login is denied.
 - `latest` goes to the tag pushed last, not to the highest version.
-- Don't push a tag twice: the second run overwrites the image tags. Bump the version instead.
+- Don't push a tag twice: the second run overwrites the image tags. Tag the next version instead.
 
 ## License
 
