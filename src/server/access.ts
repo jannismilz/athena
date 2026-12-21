@@ -237,6 +237,21 @@ export class GuardedWiki {
   }
 
   /**
+   * Only the owner renames a space, and an AI of theirs only where it may
+   * write. The slug follows the name; the old one keeps working.
+   */
+  async renameSpace(id: number, name: string): Promise<Space> {
+    const space = await this.getSpace(id) // hidden and missing give the same 404
+    if (space.ownerId !== this.who.userId) {
+      throw new AccessError(`Only the owner of "${space.name}" can rename it.`)
+    }
+    await this.requireWrite(id)
+    const renamed = await this.pages.updateSpace(id, { name })
+    this.spaces = this.spaces.map(s => (s.id === id ? renamed : s))
+    return renamed
+  }
+
+  /**
    * A space by name, created on first use, for save_conversation and
    * capture_note. Looked up among the spaces the user can reach, before the
    * login's own limit: a space the user has but the login may not write must
