@@ -58,7 +58,6 @@ const toToken = (row: Record<string, unknown>): NamedToken => ({
   lastUsedAt: iso(row.last_used_at),
 })
 
-/** The user's own tokens. */
 export async function listTokens(sql: Sql, userId: number): Promise<NamedToken[]> {
   const rows = await sql`
     SELECT id, name, access, created_at, last_used_at FROM tokens

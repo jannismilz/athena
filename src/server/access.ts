@@ -152,7 +152,6 @@ export class GuardedWiki {
     return this.spaces.filter(s => this.level(s.id) === 'write').map(s => s.id)
   }
 
-  /** The login's level in a space. */
   level(spaceId: number): Level {
     return levelFor(this.access, spaceId)
   }

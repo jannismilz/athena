@@ -1,6 +1,6 @@
 /**
- * `/stats`: v1's dashboard panels. What is in the wiki, what the AIs did with it, whether
- * search keeps up, and how much space uploads and the database take.
+ * `/stats`: what is in the wiki, what the AIs did with it, whether search keeps up, and how
+ * much space uploads and the database take.
  */
 
 import { useEffect, useState } from 'react'

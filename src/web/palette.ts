@@ -179,9 +179,7 @@ export function allCommands({
   spaces: Space[]
   /** The current space: the one the sidebar shows. */
   space: Space | null
-  /** You can write in `space`. */
   canWrite: boolean
-  /** The open page, if one is. */
   page: PageSummary | null
   pageCommands: Command[]
   actions: AppActions

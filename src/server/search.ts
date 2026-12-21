@@ -62,8 +62,8 @@ const E5: Thresholds = { min: 0.78, margin: 0.05, poor: 0.82 }
 
 /**
  * Thresholds for the configured model. Other models score on other scales, so
- * they get none: every nearest passage takes part, as in v1, and only searches
- * without a keyword hit count as poor.
+ * they get none: every nearest passage takes part, and only searches without
+ * a keyword hit count as poor.
  */
 export function thresholdsFor(model: string): Thresholds | null {
   return /e5/i.test(model) ? E5 : null
@@ -78,7 +78,7 @@ export function closeEnough(similarities: number[], thresholds: Thresholds | nul
   return index === -1 ? similarities.length : index
 }
 
-/** RRF damping constant, the value from Cormack et al. that v1 used. */
+/** RRF damping constant, the value from Cormack et al. */
 const RRF_K = 60
 const SNIPPET_CHARS = 300
 
@@ -215,7 +215,7 @@ async function vectorSearch(
     ORDER BY c.embedding <=> ${vector}::vector
     LIMIT ${size * 4}
   `
-  // Nearest neighbours always exist, however unrelated. v1 merged them all in.
+  // Nearest neighbours always exist, however unrelated, so only the close ones count.
   const similarities = rows.map(row => Number(row.similarity))
   const close = rows.slice(
     0,

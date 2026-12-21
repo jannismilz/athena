@@ -4,7 +4,6 @@ import { createContext, useContext } from 'react'
 import type { PageSummary, Space, User } from './api.ts'
 
 export type Workspace = {
-  /** Who is logged in. */
   user: User
   spaces: Space[]
   /** The space the sidebar shows. */
@@ -21,11 +20,9 @@ export type Workspace = {
   /** Show a saved title or address in the tree without loading it again. */
   patchPage: (page: PageSummary) => void
   openPalette: () => void
-  /** Opens the members dialog of a space. */
   openMembers: (space: Space) => void
 }
 
-/** You can write in the space with this id. */
 export function canWriteIn(spaces: Space[], spaceId: number): boolean {
   return spaces.some(s => s.id === spaceId && s.level === 'write')
 }

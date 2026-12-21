@@ -1,7 +1,6 @@
 /**
- * Statistics: v1's dashboard panels, now from one database. What is in the
- * wiki, what the AIs did with it, whether search keeps up, and how much space
- * uploads take.
+ * Statistics: what is in the wiki, what the AIs did with it, whether search
+ * keeps up, and how much space uploads take.
  *
  * Every user gets their own: content from the spaces they can read, activity
  * from their own searches and AI logins. Sizes of the whole install are for

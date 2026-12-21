@@ -31,7 +31,6 @@ export function History({ page }: { page: Page }) {
   useEffect(() => {
     api.versions(page.id).then(
       list => {
-        // Newest first.
         const sorted = [...list].sort((a, b) => b.id - a.id)
         setVersions(sorted)
         setSelected(sorted[0]?.id ?? null)

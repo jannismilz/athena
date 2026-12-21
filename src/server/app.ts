@@ -35,7 +35,6 @@ const APP_CSP = [
   "form-action 'self'",
 ].join('; ')
 
-/** Maps service errors to HTTP answers. */
 export function errorStatus(error: unknown): ContentfulStatusCode {
   if (error instanceof NotFoundError) return 404
   // A space the user can see, but not do this in.

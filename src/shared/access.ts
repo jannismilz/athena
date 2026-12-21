@@ -28,7 +28,6 @@ export function levelFor(access: Access, spaceId: number): Level {
 
 const RANK: Record<Level, number> = { none: 0, read: 1, write: 2 }
 
-/** The lower of two levels. */
 export function lowerLevel(a: Level, b: Level): Level {
   return RANK[a] <= RANK[b] ? a : b
 }

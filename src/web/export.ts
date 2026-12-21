@@ -42,7 +42,6 @@ function absolute(address: unknown, origin: string): unknown {
   return typeof address === 'string' && /^\/(?!\/)/.test(address) ? origin + address : address
 }
 
-/** Hands a text file to the browser as a download. */
 export function downloadText(name: string, text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
   const link = document.createElement('a')

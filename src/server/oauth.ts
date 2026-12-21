@@ -832,7 +832,6 @@ export async function verifyAccessToken(sql: Sql, token: string): Promise<AiLogi
   return { name: String(row.name), access: readAccess(row.access), user: loginUser(row) }
 }
 
-/** The clients the user approved. */
 export async function listClients(sql: Sql, userId: number): Promise<ConnectedClient[]> {
   const rows = await sql`
     SELECT id, name, metadata, access, approved_at, last_used_at FROM oauth_clients

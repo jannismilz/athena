@@ -4,7 +4,7 @@
  * Plain line scanning instead of a full parse: the stored Markdown is already
  * normalized, so ATX headings (`## Title`) are the only kind left. The one
  * trap is a `#` line inside a fenced code block, such as a shell comment,
- * which v1 mistook for a heading. Fences are tracked here for that reason.
+ * which is not a heading. Fences are tracked here for that reason.
  */
 
 export type Heading = { level: number; text: string }
