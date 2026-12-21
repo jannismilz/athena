@@ -1,696 +1,699 @@
-# Athena
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/wordmark-dark.svg">
+    <img src="design/wordmark.svg" alt="Athena" height="44">
+  </picture>
+</p>
 
-**A personal wiki your AI writes to, and you can browse yourself.**
+<h1 align="center">A personal wiki your AI writes to</h1>
 
-Athena puts an MCP server in front of [Wiki.js](https://js.wiki). Your assistant
-searches the wiki, reads pages, and files new ones back: notes, documentation,
-whole conversations. Everything it writes is an ordinary Markdown page you can
-open, edit, and keep long after any particular model is gone.
+<p align="center">
+  Athena is a small wiki with an MCP server built in. You browse and edit pages in the browser<br>
+  like in Notion. Claude, ChatGPT or Cursor search the same pages, read them,<br>
+  and file what you tell them back as plain Markdown.
+</p>
 
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#connect-your-ai"><b>Connect your AI</b></a> ·
+  <a href="#reference"><b>Reference</b></a> ·
+  <a href="https://jannismilz.github.io/athena/"><b>Website</b></a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/page-dark.png">
+  <img src="design/screenshots/page-light.png" alt="Athena with a page open: the page tree on the left, a table, a diagram and code in the middle, the outline on the right.">
+</picture>
+
+## What you get
+
+Most AI memory is a store you cannot open. This one is a wiki you can open, edit and search
+yourself.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Two kinds of search</b><br>
+      Exact terms go to the full-text index, vague questions go to the vector index, and
+      reciprocal rank fuses the two lists. Neither can bury the other's hits.
+    </td>
+    <td width="50%" valign="top">
+      <b>An editor you would use anyway</b><br>
+      Spaces with subpages, slash commands, code, diagrams, autosave, a trash, PDF export, light
+      and dark. If an AI changed a page while you were typing, you choose between your text and
+      theirs.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>History names the AI</b><br>
+      Every AI write is its own version, with a diff and a restore button. The name comes from
+      the login you approved, never from what the model says about itself.
+    </td>
+    <td valign="top">
+      <b>Appends, not rewrites</b><br>
+      Adding one fact adds one paragraph, and the rest of the page stays as you wrote it. A full
+      rewrite must name the version it read, so an AI cannot overwrite text it has not seen.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>Share a space</b><br>
+      Every user has their own spaces and adds others to read, or to read and write. Nobody
+      else knows a space exists, admins included. Accounts are made by an admin.
+    </td>
+    <td valign="top">
+      <b>Statistics with an opinion</b><br>
+      Past the page counts they list the searches that found nothing, which AI did what, and
+      the state of the search index.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>Permissions per space</b><br>
+      Each AI login has a name and a level: no access, read, or read and write. Set one for all
+      spaces and exceptions per space. A space an AI may not see does not exist for it.
+    </td>
+    <td valign="top">
+      <b>Nothing to escape from</b><br>
+      Plain Markdown in Postgres, self-hosted, Apache 2.0. One <code>pg_dump</code> is a
+      complete backup, uploads included.
+    </td>
+  </tr>
+</table>
+
+## Day to day
+
+You talk normally. The assistant picks the tool and the place, and leaves a page you can open
+yourself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/example-dark.svg">
+  <img src="design/example.svg" alt="You tell the assistant that backups move to the second site. It adds the sentence under Decisions on the Infrastructure page, and the history names Claude." width="760">
+</picture>
+
+More of the same:
+
+| You say | The assistant calls | What happens |
+|---|---|---|
+| "The API limit is 100 requests a minute, write that down." | `append_to_page` | One line under *Limits* in `work/api`. The rest of the page stays untouched |
+| "Staging runs on db-2 now, not db-1." | `get_page`, `edit_page` | Replaces that one passage in `work/infrastructure` |
+| "What did we decide about the queue retry policy?" | `search_knowledge` | Finds nothing and says so. Statistics list the search, so you see what your wiki is missing |
+| "That was a useful debugging session, keep it." | `save_conversation` | A summary at `conversations/2026-12/queue-backlog` |
+| "Remind me to look at the firewall rules sometime." | `capture_note` | A note in the *Inbox* space, for you to file later |
+
+<details>
+<summary>What the first call looks like</summary>
+
+The assistant sends this to `append_to_page`:
+
+```json
+{
+  "path": "work/infrastructure",
+  "heading": "Decisions",
+  "content": "Backups move to the second site once vault-2 is replaced."
+}
 ```
-Claude / ChatGPT / Cursor
-        │  MCP over HTTPS
-        ▼
-   athena-mcp ──── search ──▶ Wiki.js (keyword) + Postgres (meaning)
-        │          read ────▶ Wiki.js
-        └────────  write ───▶ Wiki.js ──▶ athena-indexer ──▶ Postgres
-```
 
-Wiki.js holds the truth. The vector index only helps find things, and can be
-deleted and rebuilt at any time.
+Athena adds the sentence at the end of the *Decisions* section, or creates the heading at the
+end of the page if it is missing. It normalizes the Markdown and stores a version under the
+login's name.
 
-| | |
-|---|---|
-| **Get running** | [Quickstart](#quickstart) · [Connect your AI](#connect-your-ai) |
-| **Use it** | [Tools](#tools) · [Dashboard](#dashboard) |
-| **Run it for real** | [Deploy to a server](#deploy-to-a-server) · [Backups](#backups) |
-| **Reference** | [Configuration](#configuration) · [Security](#security) · [Operations](#operations) · [Development](#development) |
+</details>
 
----
+Afterwards the history shows who wrote what, with a diff, and you can restore any version:
 
-## Quickstart
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/history-dark.png">
+  <img src="design/screenshots/history-light.png" alt="The history of the Infrastructure page: a version by Claude, marked AI, with the added sentence in a diff, and the version you created.">
+</picture>
 
-Local, in about five minutes. For anything on the internet, read
-[Deploy to a server](#deploy-to-a-server) first.
+**Adding people.** Nobody can sign up. An admin opens **Users** at the bottom of the sidebar (or
+types `>users` in the command palette), picks *New user* and enters a username, a first password
+and a role. Tell the new user their password yourself. They log in to an empty wiki and change
+it under **Settings → Session**. On the same page an admin can make someone an admin or a member,
+set a new password for someone who forgot theirs, and delete users.
+
+**Sharing a space.** Every space belongs to the user who created it. To share one, open the
+space menu at the top of the sidebar and pick *Members…* (or type `>members` in the command
+palette). Add someone from the list of users as *Read* or *Read and write*, change their level
+or remove them. Each change counts at once.
+
+- **Read** shows the pages, their history and the trash, with nothing that would change them:
+  the text cannot be edited, and there is no new page, move, restore or delete. The page bar
+  says *Read only*.
+- **Read and write** is everything except managing the space itself.
+- **Leaving.** A member leaves with *Leave “…”* in the same menu. Only the owner can add them
+  again.
+- **Handing over.** The owner picks *Make owner* on a member's row. The new owner then manages
+  the space, and the old one stays in it with write access.
+
+A user who is in no space yet gets a start page that offers to create one.
+
+## How it fits together
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/architecture-dark.svg">
+  <img src="design/architecture.svg" alt="The browser and AI clients reach the wiki process, which uses the embedding model tei and stores everything in Postgres with pgvector." width="760">
+</picture>
+
+One process serves the wiki, the API, the MCP server, the search indexer and the statistics.
+Postgres holds everything, uploads included. Passwords and the database credentials never
+leave the server.
+
+## Install
+
+You need Docker and about ten minutes. Claude.ai also needs a domain with TLS to reach it.
 
 ```bash
 git clone https://github.com/jannismilz/athena.git
 cd athena
 cp .env.example .env
-$EDITOR .env          # fill in every CHANGE_ME, one per secret:
-                      #   openssl rand -hex 32
+$EDITOR .env          # PUBLIC_URL, ADMIN_PASSWORD (12+ characters), POSTGRES_PASSWORD
 docker compose up -d
 ```
 
-Then:
+1. **Fill in three values.** `PUBLIC_URL`, `ADMIN_PASSWORD` with 12 characters or more, and
+   `POSTGRES_PASSWORD`. Everything else has a default.
+2. **Bring the stack up.** Three containers start: the wiki, the embedding model and Postgres.
+   On first start TEI downloads the model, a few hundred MB. Saving and keyword search work
+   right away, and search by meaning starts once the model is loaded.
+3. **Log in and create a space.** Open `PUBLIC_URL`, log in as `admin` with `ADMIN_PASSWORD`
+   and write your first page. Change the password under **Settings → Session**; the one in
+   `.env` is only read on the first start. Accounts for other people are made under **Users**,
+   see [Day to day](#day-to-day).
+4. **Connect your assistant.** See the next section.
 
-1. Open Wiki.js and complete the setup wizard.
-2. In Wiki.js: **Administration → API**, enable it, create a token, and put it
-   in `.env` as `WIKI_API_TOKEN`.
-3. `docker compose up -d` again to pick it up.
-4. Open the dashboard and sign in with `DASHBOARD_TOKEN`.
+No container publishes a port: the wiki is reached through a [reverse proxy](#2-reverse-proxy).
+To try it on your own machine, set `PUBLIC_URL=http://localhost:3000` and add a mapping to the
+`wiki` service in `docker-compose.yml`:
 
-Data is written to a `data/` directory **next to** the checkout, not inside it,
-so no git operation can ever delete it. Change `ATHENA_DATA_DIR` if you want it
-elsewhere.
+```yaml
+    ports: ['127.0.0.1:3000:3000']
+```
 
-Nothing publishes a port, so reach the services through your reverse proxy, or
-add a temporary `ports:` mapping while trying it out.
+> [!WARNING]
+> Athena makes no backups by itself. Set up [backups](#backups) before you put real content
+> into it.
 
-The first start downloads an embedding model of a few hundred MB. The indexer
-retries until it is ready, so `embeddings` looking unhealthy for a minute or two
-on first boot is expected.
+> [!NOTE]
+> **Coming from v1?** Nothing migrates from the Wiki.js version; this one starts empty, and
+> the two can run side by side under two addresses. Use a new checkout, not the folder v1
+> runs from. On Dokploy, deploy it as a new app, and the old one stays untouched. With plain
+> Docker Compose both are the project `athena` and would replace each other's containers,
+> so add `COMPOSE_PROJECT_NAME=athena-v2` to the new `.env`. The volumes and the network
+> then start with `athena-v2` instead of `athena`.
 
----
+**Without building.** Each release is published as `ghcr.io/jannismilz/athena`, for amd64 and
+arm64. You still need the checkout for the compose file and `.env`. Pull the image and use it for
+the `wiki` service in a `docker-compose.override.yml`:
+
+```bash
+docker pull ghcr.io/jannismilz/athena:2
+```
+
+```yaml
+services:
+  wiki:
+    image: ghcr.io/jannismilz/athena:2
+```
+
+`2` moves with each 2.x release. Name a full version such as `2.0.0` to stay on one.
+
+For a real server, see [Deploy to a server](#deploy-to-a-server).
 
 ## Connect your AI
 
-Everything is served from `MCP_PUBLIC_URL`, which must be a bare `https://`
-origin with **no path**. Not `/mcp`.
+The MCP endpoint is `PUBLIC_URL` plus `/mcp`, for example `https://wiki.example.com/mcp`.
 
-**Claude.ai** → Settings → Connectors → Add custom connector
+**Claude.ai and other OAuth clients.** Add a custom connector with that URL. Claude opens
+Athena in your browser. Log in if you aren't already, give the AI a name, choose what it may
+read and write, and click **Allow**.
 
-- URL: `https://athena-mcp.example.com/mcp`
-- Leave client ID and secret empty. Athena registers the client itself.
-- A browser page asks for a password. It is your `MCP_TOKEN`.
-
-**Cursor, Claude Desktop, and other header clients**
+**Cursor and other clients that send a token.** Create a named token under
+**Settings → AI access**, with the same choices. Athena shows the secret once. Send it as a
+bearer token:
 
 ```json
 {
   "mcpServers": {
     "athena": {
-      "url": "https://athena-mcp.example.com/mcp",
-      "headers": { "Authorization": "Bearer YOUR_MCP_TOKEN" }
+      "url": "https://wiki.example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
     }
   }
 }
 ```
 
+Every user connects their own AIs. Both kinds of login appear under **Settings → AI access** of
+the user who made or approved them, and of nobody else. There you can rename them, change what
+they may do, or lock them out. An AI can never do more than you: if you can only read a space,
+so can your AI. In the history it appears under its name and yours, such as `Claude (jannis)`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/ai-access-dark.png">
+  <img src="design/screenshots/ai-access-light.png" alt="The dialog for an AI login: its name, the access to all spaces, and an exception for each space.">
+</picture>
+
 ---
 
-## Tools
+## Reference
 
-| Tool | What it does |
+The details, for when you run Athena for real.
+
+| | |
 |---|---|
-| `search_knowledge` | Keyword and semantic search, fused. Every hit carries a path. |
-| `get_page` | Full Markdown of one page |
-| `get_page_structure` | Heading outline, without the body |
-| `append_to_page` | Add under a heading, leaving the rest untouched |
-| `create_page` | New Markdown page |
-| `update_page` | Replace a page body |
+| **Use it** | [The wiki](#the-wiki) · [Names and permissions](#names-and-permissions) · [Tools](#tools) · [Search](#search) |
+| **Run it** | [Deploy to a server](#deploy-to-a-server) · [Backups](#backups) · [Configuration](#configuration) |
+| **Trust it** | [Security](#security) |
+| **Change it** | [Development](#development) |
+
+### The wiki
+
+- **Spaces** hold pages, and pages hold subpages. A folder is a page without
+  text. Addresses follow the tree: `/p/work/servers/dns`.
+- **Owners and members.** Every user can create a space and owns it. The owner
+  adds members, who can read, or read and write. Nobody else knows the space
+  exists, admins included.
+
+  | You are | You can |
+  |---|---|
+  | Not a member | Nothing. The space does not exist for you |
+  | Member, read | Read pages and their history, and search them |
+  | Member, write | Also create, edit, move, restore versions, use the trash and upload |
+  | Owner | Also rename the space, delete it, manage its members and hand it over |
+
+  A space has exactly one owner. Handing it over makes you a member with write
+  access. A member can leave a space; the owner hands it over first. All of
+  this is in *Members…* in the space menu; see
+  [Sharing a space](#day-to-day).
+- **Command palette.** ⌘K (Ctrl+K) finds pages by title and by text, and runs
+  commands: create a page or a space, go to a space, the trash, statistics or
+  settings, act on the open page (history, PDF and Markdown export, copy as
+  Markdown, move, trash), show the space's members, rename, delete or leave
+  the space, switch the theme, log out. Commands that would change a space
+  you can only read are left out. Start with `>` for commands only. A name
+  nothing has yet is offered as *Create page "…"* and *Create space "…"* once
+  the search has finished. The page menu lists the same page commands.
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/palette-dark.png">
+    <img src="design/screenshots/palette-light.png" alt="The command palette with pages found by title and by text, and commands.">
+  </picture>
+
+- **Editing** happens in place: type `/` for blocks, select text for formatting,
+  drag blocks by their handle, paste or drop images.
+- **Code blocks** are colored by language. Pick the language at the top left of
+  a block (it is stored in the fence, as in ` ```ts `), and copy the code with
+  **Copy**. Blocks without a language stay plain text; nothing is guessed.
+- **Diagrams** are code blocks in the language `mermaid`: type `/diagram`, or
+  pick *Mermaid* for a block. The page shows the drawing; click it to edit the
+  source with a live preview, and press Escape or **Done** to leave. Diagrams
+  follow the theme and appear in the PDF. See
+  [Mermaid's syntax](https://mermaid.js.org/intro/syntax-reference.html).
+- **Table of contents.** Type `/toc` for a block that lists the page's headings
+  and jumps to one on click. It follows the headings as you type and appears in
+  the PDF. The page stores only the marker `[TOC]` on a line of its own, so
+  renaming a heading changes nothing else in the history. Write `\[TOC]` for
+  the literal text.
+- **Saving** is automatic, one second after you stop typing and every five
+  seconds while you type. Unsaved text also stays in the browser until it is
+  saved.
+- **Conflicts.** If an AI changed the page while you were typing, Athena does
+  not save over it. You choose **Keep mine** or **Load theirs**, and both texts
+  stay in the history.
+- **History** merges your edits into one version until you pause for ten
+  minutes. Edits that cancel each other out leave no version. Every AI write is
+  its own version. Open it from the page menu to see a diff and restore any
+  version.
+- **Addresses** come from titles (`Größe` becomes `groesse`) and change when you
+  leave the title field. Old addresses keep working after a rename or a move,
+  subpages included.
+- **Trash.** Deleting a page sends it and its subpages to the trash. It lists
+  what was deleted in the spaces you can read. Restoring, deleting for good and
+  *Empty trash* need write access, and empty only the spaces you can write. AIs
+  with write access can delete, but not for good.
+- **PDF.** Export from the page menu. The print view is always light, even in
+  dark mode.
+- **Markdown.** *Export Markdown* in the page menu downloads the page as a file
+  named after its address (`dns.md`), with the title as the first heading.
+  Images and links to pages point back to the wiki, for someone logged in.
+- **Statistics** show what is in the wiki, which AI did what, searches that
+  found nothing, the state of the search index, and how much space uploads use.
+  They are your own: pages of the spaces you can read, your own searches and AI
+  calls. The sizes of uploads and the database cover the whole install, so only
+  admins see them. The AI calls, searches and failures cover the last 7, 30 or
+  90 days, the last year, or all time; beyond a year the chart counts calls per
+  month.
+
+Markdown is the only stored format. The browser and the server share one parser
+and one serializer, and the server normalizes every write with them. An AI's
+`* item` is stored as `- item`, so your next typo fix shows up in the diff as a
+typo fix and nothing else. If normalizing would change the words of a page, the
+server refuses the write. Raw HTML is kept as source and never runs. A page can
+hold up to 200,000 characters; beyond that, split it into subpages.
+
+### Names and permissions
+
+Each AI login belongs to the user who created or approved it. It has a name and an access level:
+one for all spaces, and exceptions per space. On every call it gets the lower of two levels in
+each space: what its user can do there, and what the user set for the AI. *Read and write*
+everywhere therefore means everything you can do, and removing you from a space removes your AIs
+from it at the same moment. The settings and the approval page offer only the spaces you can
+reach.
+
+| Level | The AI can |
+|---|---|
+| No access | Nothing. The space does not exist for it |
+| Read | Search and read pages and their history |
+| Read and write | Also create, edit, move, restore versions and move pages to the trash |
+
+For example: read everything, write in Work, never see Private. New spaces use
+the level for all spaces, so only an AI with *Read and write* there can create
+spaces, and a space it creates belongs to its user. Moving a page needs write
+access on both sides.
+
+The history names each change after the login's name at the time and its user,
+such as `Cursor (anna)`, never after something the AI typed. Two users can both
+have a *Claude* in a shared space and stay apart. A new name applies to the next
+change; older ones keep theirs. Two OAuth clients may share a name, since Claude
+registers again each time you reconnect it; token names are unique per user. A
+change to a login's name or access applies to its next call. Deleting a token,
+revoking a client or deleting its user locks it out at once. An OAuth client
+approved by one user cannot be approved by another, which only matters if
+someone reuses the link of another user's connection.
+
+*Conversations* and *Inbox*, where `save_conversation` and `capture_note` write,
+are looked up among your own spaces: one you own first, then the oldest you are
+in. If you have none, your AI creates one for you, even if someone else already
+has a *Conversations*.
+
+### Tools
+
+Your assistant gets 17 tools.
+
+| Reading | |
+|---|---|
+| `search_knowledge` | Keyword and semantic search, fused into one ranked list |
+| `list_spaces` | The spaces in the wiki |
+| `list_pages` | Pages in a space, with paths and timestamps |
+| `get_page` | The full Markdown of a page and its `rev` |
+| `get_page_structure` | The heading outline without the body, for deciding where things belong |
+| `get_page_history` | The versions of a page and who made each one |
+| `get_wiki_stats` | Size, activity and searches that found nothing |
+
+| Writing | |
+|---|---|
+| `create_space` | Start a new space |
+| `create_page` | Start a new page |
+| `edit_page` | Replace one exact passage and leave the rest alone |
+| `append_to_page` | Add under a heading and leave the rest alone |
+| `update_page` | Replace the page. Needs the current `rev` |
 | `move_page` | Move or rename |
-| `delete_page` | Delete, and drop it from the index |
-| `save_conversation` | File a conversation under `conversations/YYYY/MM/` |
-| `capture_note` | Quick note into `inbox/` for filing later |
-| `list_pages` | Everything, with paths and timestamps |
-| `get_wiki_stats` | Size, shape and staleness, so the AI can answer what is missing |
+| `delete_page` | Send a page and its subpages to the trash, which only people can restore or empty |
+| `restore_page_version` | Bring back an earlier version |
+| `save_conversation` | File a summary in the *Conversations* space, by month |
+| `capture_note` | Drop a note into the *Inbox* space |
 
-`append_to_page` is the one worth knowing about: adding a fact costs a
-paragraph, not a rewrite of the whole page.
+Tools take a path without the prefix, `work/servers/dns`. They also accept a `/p/...` address,
+a full URL or a page id.
 
-**Why it retrieves well.** Exact terms hit the Wiki.js full-text index, vague
-questions hit the vector index, and results are fused with reciprocal rank
-fusion so neither source can bury the other. Chunks record the headings above
-them, so what comes back keeps its context. Every page an assistant touches is
-stamped with which one it was and when, taken from the authenticated client
-rather than from what the model claims about itself.
+`update_page` requires the `rev` the AI read, so it cannot overwrite text it has not seen.
+`edit_page` needs a passage that appears exactly once on the page. If it appears twice or not
+at all, Athena saves nothing and tells the AI why.
 
----
+### Search
 
-## Dashboard
+Search combines Postgres full text with vectors from `multilingual-e5-small`,
+merged by reciprocal rank fusion. The indexer runs inside the wiki process. It
+picks up an AI write at once and your edits after ten quiet seconds, so a change
+is searchable within about 15 seconds.
 
-Its own service, on port 8082. Sign in with `DASHBOARD_TOKEN`; there is no token
-in any URL. For scripts, use a bearer header:
+Search by meaning always has a nearest page, however unrelated, so with the
+default model a passage must score at least 0.78 and be within 0.05 of the best
+one to count. Statistics list a search as one that found nothing when no page
+had all its words and the best passage stayed below 0.82. These values were
+measured for `multilingual-e5-small`.
 
-```bash
-curl -H "Authorization: Bearer $DASHBOARD_TOKEN" \
-  https://wiki.example.com/dashboard/api/metrics?days=30
-```
+If TEI is down, saving and keyword search keep working, and the indexer catches
+up once it is back. TEI's image is amd64; an ARM host runs it emulated, which
+works but is slower.
 
-| Panel | Answers |
-|---|---|
-| Content | pages, words, per area, largest, going stale |
-| AI activity | calls per day, which tools, which assistant, read vs write |
-| **Searches that found nothing** | what your wiki could not answer |
-| Index health | chunks stored, pages indexed, how far behind |
-| Backup | when the last run finished, how big, where it went |
+### Deploy to a server
 
-The third row is the one that earns its place. Every entry is a page worth
-writing.
+A VPS with 2 GB of memory runs all three containers, the embedding model on
+CPU included.
 
-It is read-only twice over: it never writes, and it connects to Postgres as
-`athena_readonly`, a role holding SELECT and nothing else. Figures are
-aggregated in Postgres and cached, so a refresh costs almost nothing.
+#### 1. Start it
 
----
+Follow [Install](#install) with your domain as `PUBLIC_URL`, and keep the secrets to yourself:
+`chmod 600 .env`.
 
-## Deploy to a server
+The database and the embedding model live in two Docker volumes, `athena_postgres` and
+`athena_tei`. On Dokploy, or with `COMPOSE_PROJECT_NAME` set, they start with that name
+instead. The checkout holds no data, so you can delete it and clone it again.
+`docker compose down` keeps the volumes. `docker compose down -v` deletes them, and with them
+every page.
 
-A 4 GB VPS runs everything, including the embedding model on CPU.
+#### 2. Reverse proxy
 
-### 1. Host and firewall
+The proxy does TLS and forwards your domain to the `wiki` service on port `3000`.
 
-```bash
-sudo ufw default deny incoming && sudo ufw default allow outgoing
-sudo ufw allow 22/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp
-sudo ufw enable
-```
+**Dokploy.** Create a Docker Compose app from this repository, put the three values under
+*Environment*, and add your domain under *Domains* with service `wiki` and port `3000`. Dokploy
+connects its proxy by itself and names the containers and volumes after the app, so the compose
+file needs no change and a second install never touches the first.
 
-Install Docker, then create a user that owns the deployment:
-
-```bash
-sudo useradd --create-home --shell /bin/bash athena
-sudo usermod -aG docker athena
-```
-
-Run compose as that user, never with `sudo`, or the bind mounts end up owned by
-root. Membership of the `docker` group is equivalent to root on the host, so
-keep it small.
-
-### 2. DNS
-
-Two A records pointing at the host:
-
-| Name | Serves |
-|---|---|
-| `wiki.example.com` | Wiki.js, and the dashboard under `/dashboard/` |
-| `athena-mcp.example.com` | the MCP endpoint |
-
-### 3. Lay it out and configure
-
-Everything Athena writes goes through one setting, `ATHENA_DATA_DIR`, so the
-whole installation can live under a single directory. Use two subdirectories
-with different lifecycles:
-
-```
-/athena
-├── app/     the git repository   replaceable, thrown away on every upgrade
-└── data/    postgres, state,     irreplaceable, never touched by git
-             uploads, backups
-```
-
-They are siblings, not nested, and that is the whole point. `data/` is in
-`.gitignore`, and `git clean -xdf` deletes ignored files, so data inside the
-checkout is one routine command away from being wiped with no confirmation and
-no undo. A sibling directory cannot be reached by any git operation.
-
-The default `ATHENA_DATA_DIR=../data` gives you this layout automatically, so
-there is nothing to remember.
-
-```bash
-sudo mkdir -p /athena && sudo chown athena:athena /athena
-cd /athena
-git clone https://github.com/jannismilz/athena.git app
-cd app
-cp .env.example .env
-chmod 600 .env        # it holds every secret
-```
-
-`ATHENA_DATA_DIR` defaults to `../data`, which resolves against the directory
-holding the compose file. Clone into `/athena/app` as above and the data lands
-in `/athena/data` with nothing to configure. Set the secrets:
-
-```bash
-POSTGRES_PASSWORD=...
-MCP_TOKEN=...
-DASHBOARD_TOKEN=...
-DASHBOARD_DB_PASSWORD=...
-MCP_PUBLIC_URL=https://athena-mcp.example.com
-WIKI_PUBLIC_URL=https://wiki.example.com
-```
-
-Compose creates `/athena/data` and its subdirectories on first start. Run every
-`docker compose` command from `/athena/app`.
+**A proxy of your own.** Connect its container to the network `athena_default`
+(`docker network connect athena_default <proxy>`) and forward to `http://wiki:3000`.
 
 <details>
-<summary><b>What ends up where</b></summary>
-
-```
-/athena/data
-├── postgres/     the wiki, users, settings, uploads, activity log, vectors
-├── wikijs/       Wiki.js config, cache, upload cache
-├── mcp/          oauth-state.json, the tokens issued to AI clients
-├── indexer/      index bookkeeping, rebuilt automatically if lost
-├── embeddings/   the downloaded model
-└── backups/      local dumps plus status.json
-```
-
-Only `postgres/` is irreplaceable, and the backup container dumps it hourly.
-Everything else is either regenerated automatically or costs one reconnection.
-
-If you would rather follow the filesystem hierarchy convention, put the data in
-`/srv/athena` and the checkout in `/opt/athena` instead. The single-root layout
-above is simpler on a machine that does one job, and either works: only
-`ATHENA_DATA_DIR` decides.
-
-</details>
-
-### 4. Reverse proxy
-
-No container publishes a port. Services sit on two networks:
-
-- **`athena`**, internal. Postgres, the embedding model and the indexer live
-  here only, so a compromised proxy cannot reach the database.
-- **`athena-edge`**, which your reverse proxy joins. Only the three services
-  below are on it.
-
-Route these:
-
-| Host | To | Notes |
-|---|---|---|
-| `wiki.example.com` | `wikijs:3000` | WebSocket upgrade, 100M body limit |
-| `wiki.example.com/dashboard/` | `dashboard:8082` | |
-| `athena-mcp.example.com` | `mcp:8080` | **must not buffer**, MCP streams |
-
-Forward `X-Forwarded-For`: the logins throttle per address, and without it every
-attempt looks like it came from the proxy.
-
-<details>
-<summary><b>Worked nginx example</b></summary>
-
-Run nginx as a container joined to the `athena-edge` network, as below, or on
-the host with a `ports:` mapping bound to `127.0.0.1`. Joining the edge network
-means the proxy can reach Wiki.js, the MCP server and the dashboard, and
-nothing else.
+<summary><b>nginx</b></summary>
 
 ```nginx
 server {
-    listen 80;
+    listen 443 ssl;
     server_name wiki.example.com;
 
     location / {
-        proxy_pass http://wikijs:3000;
+        proxy_pass http://wiki:3000;
         proxy_http_version 1.1;
         proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header Upgrade           $http_upgrade;
-        proxy_set_header Connection        "upgrade";
-        client_max_body_size 100M;
-        proxy_read_timeout 120s;
-    }
-
-    location /dashboard/ {
-        proxy_pass http://dashboard:8082/;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-
-server {
-    listen 80;
-    server_name athena-mcp.example.com;
-
-    location / {
-        proxy_pass http://mcp:8080;
-        proxy_http_version 1.1;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # MCP streams responses. Without these, long tool calls appear to hang.
-        proxy_set_header Connection "";
+        proxy_set_header Connection        "";
+        client_max_body_size 30M;
+        # MCP streams responses.
         proxy_buffering off;
-        proxy_cache off;
         proxy_read_timeout 300s;
     }
 }
 ```
 
-Then issue certificates with certbot, or terminate TLS wherever you already do.
-
 </details>
 
-<details>
-<summary><b>Deploying with Dokploy, CapRover or another PaaS</b></summary>
+The login rate limiter counts per address and takes it from `X-Forwarded-For`, which every
+common proxy sets. With an `https` address Athena expects exactly one proxy. Behind two, such
+as a CDN in front of your own, set `TRUST_PROXY=2`.
 
-Nothing here is specific to a platform. A PaaS that runs Compose and supplies
-its own proxy needs three settings, all in `.env`:
+#### 3. Check it
 
 ```bash
-ATHENA_DATA_DIR=../files          # Dokploy's persistent directory
-ATHENA_EDGE_NETWORK=dokploy-network
-ATHENA_EDGE_EXTERNAL=true
+docker compose ps                     # all three healthy or running
+docker compose logs -f wiki           # "listening", then the indexer
 ```
 
-`ATHENA_DATA_DIR` matters most: Dokploy cleans up absolute bind-mount paths on
-redeploy, so an absolute path there would destroy the database. A path relative
-to the app directory survives.
+Log in, create a page, connect your AI and ask it to find that page.
 
-Then add domains in the platform UI, pointing at the service and its port:
+### Backups
 
-| Domain | Service | Port |
-|---|---|---|
-| `wiki.example.com` | `wikijs` | 3000 |
-| `athena-mcp.example.com` | `mcp` | 8080 |
-| `wiki.example.com/dashboard` | `dashboard` | 8082 |
+**Athena makes no backups by itself. Set them up before you put real content
+into it.**
 
-The platform generates its own routing labels and handles TLS, so skip the
-nginx section entirely. Everything else, including the compose file, is
-unchanged.
-
-You do not need to publish images to a registry: Dokploy builds from the
-repository. Building four images does compete with Postgres and the embedding
-model for memory, so on a small host you may prefer to build in CI and pull
-instead.
-
-</details>
-
-### 5. Start, then lock the wiki down
+Everything lives in one Postgres database: pages, history, uploads, logins, the
+search index and the statistics. One dump covers it:
 
 ```bash
-docker compose up -d && docker compose ps
+docker compose exec -T postgres pg_dump -U athena -Fc athena > athena-$(date +%F).dump
 ```
 
-Complete the Wiki.js wizard **immediately**. Until you do, anyone who finds the
-host can claim the admin account. Then, in Wiki.js:
-
-- **Groups → Guests**: remove read access, unless you want the wiki public.
-- **Auth**: turn off self-registration.
-- **API**: enable it and create the token for `WIKI_API_TOKEN`.
-
-### 6. Verify
+Run that from cron, or with whatever already backs up your server, and copy the
+file somewhere else. To restore into a fresh installation:
 
 ```bash
-curl -s https://athena-mcp.example.com/health
-
-# Must reject unauthenticated calls:
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://athena-mcp.example.com/mcp
-# expected: 401
-```
-
----
-
-## Backups
-
-**One `pg_dump` is a complete backup.** Wiki.js keeps pages, history, users,
-permissions, settings *and the bytes of every uploaded file* in Postgres.
-Uploads live in the `assetData` table; the files under `data/wikijs/uploads` are
-only a cache. Athena's activity log and search vectors are in a second database
-on the same server.
-
-| Data | In the backup |
-|---|---|
-| Pages, history, users, settings | yes |
-| Uploaded images and files | yes |
-| Activity log and search vectors | yes |
-| Index bookkeeping, OAuth registrations | no, rebuilt or reconnected |
-| `.env` | no, keep a copy in a password manager |
-
-The `backup` container runs hourly. Each run dumps both databases, checks every
-dump is readable, keeps a local copy, pushes to your rclone destination,
-verifies the upload matches, and only then prunes. A failed run can never delete
-your last good backup.
-
-```bash
-docker compose run --rm backup now            # take one now
-docker compose run --rm backup restore list   # see what exists
-docker compose logs -f backup                 # watch the schedule
-```
-
-Configure it entirely in `.env`. Any rclone destination works: S3, Backblaze,
-Wasabi, MinIO, Hetzner. Leave `BACKUP_REMOTE` empty to keep backups on the host
-only.
-
-<details>
-<summary><b>Encrypting backups before they leave the host</b></summary>
-
-Add a crypt remote and point `BACKUP_REMOTE` at it. The destination then only
-ever receives ciphertext, including file names.
-
-```bash
-BACKUP_REMOTE=crypt:
-RCLONE_CONFIG_CRYPT_TYPE=crypt
-RCLONE_CONFIG_CRYPT_REMOTE=s3:my-bucket/athena
-RCLONE_CONFIG_CRYPT_PASSWORD=<rclone obscure ...>
-RCLONE_CONFIG_CRYPT_PASSWORD2=<rclone obscure ...>
-```
-
-Keep both passwords in your password manager. Without them the backups are
-unreadable, including by you.
-
-</details>
-
-### Restoring
-
-Practise this before you need it. A restore nobody has run is a guess.
-
-```bash
-docker compose run --rm backup restore list
-docker compose stop wikijs mcp indexer dashboard
-docker compose run --rm backup restore run 2026-08-18T115529Z
-docker compose start wikijs mcp indexer dashboard
-```
-
-It asks you to type the database name to confirm. `restore fetch <stamp>`
-downloads a backup without restoring it, and reports whether each dump is
-readable.
-
-The search index repairs itself afterwards: the indexer re-reads every page and
-re-embeds anything whose content changed.
-
----
-
-## Configuration
-
-Everything comes from the environment. Each service validates its own
-configuration at boot and exits with a list of what is wrong, so a typo fails
-immediately rather than at three in the morning.
-
-**The five secrets**, all generated by you. No credential belonging to Claude,
-OpenAI or anyone else is ever stored in `.env`.
-
-| Secret | Held by | Protects |
-|---|---|---|
-| `POSTGRES_PASSWORD` | postgres, mcp, indexer | full database access |
-| `WIKI_API_TOKEN` | mcp, indexer | the Wiki.js API |
-| `MCP_TOKEN` | mcp | the MCP endpoint |
-| `DASHBOARD_TOKEN` | dashboard | the dashboard sign-in |
-| `DASHBOARD_DB_PASSWORD` | dashboard, mcp, indexer | a SELECT-only database role |
-
-### What runs
-
-| Service | Port | What it is |
-|---|---|---|
-| `init` | none | Runs once at startup to set data directory ownership, then exits |
-| `postgres` | internal | Wiki.js data, activity log, and vectors via pgvector |
-| `wikijs` | 3000 | The wiki you read and edit |
-| `embeddings` | internal | The embedding model, on CPU |
-| `mcp` | 8080 | What your AI connects to |
-| `indexer` | 8081 | Keeps the vector index in step with the wiki |
-| `dashboard` | 8082 | Metrics |
-| `backup` | none | Hourly dump, verify, push |
-
-There is no separate vector database. Vectors live in Postgres, so one backup
-covers everything.
-
-`init` exists because Docker creates bind-mount directories as `root`, while
-every service runs as a non-root user. Without it, Wiki.js fails with
-`EACCES: permission denied, mkdir '/wiki/data/cache'` and the MCP server,
-indexer and backup container fail the same way on their own directories. It
-runs before anything else, sets each directory to the right owner, and exits.
-There is nothing to do by hand on a new host.
-
-> **On ARM hosts** the embeddings image is published for `linux/amd64` only and
-> will not run natively. Point `EMBEDDINGS_PROVIDER=openai` at an
-> OpenAI-compatible endpoint such as Ollama instead.
-
-<details>
-<summary><b>Every other setting</b></summary>
-
-| Variable | Default | Notes |
-|---|---|---|
-| `ATHENA_DATA_DIR` | `../data` | Root of every bind mount, a sibling of the checkout |
-| `ATHENA_INSTANCE_NAME` | `Athena` | Shown on the login page and dashboard |
-| `ATHENA_EDGE_NETWORK` | `athena-edge` | Network your reverse proxy joins |
-| `ATHENA_EDGE_EXTERNAL` | `false` | `true` when the platform supplies that network |
-| `ATHENA_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `TZ` | `UTC` | Provenance stamps and dated paths |
-| `POSTGRES_DB` | `wiki` | The Wiki.js database |
-| `ATHENA_DB` | `athena` | Activity log and vectors, created automatically |
-| `WIKI_LOCALE` | `en` | Content language |
-| `WIKI_PUBLIC_URL` | `http://localhost:3000` | Used for dashboard links |
-| `MCP_PUBLIC_URL` | required | Bare https origin, no path |
-| `METRICS_CACHE_SECONDS` | `60` | How long dashboard figures are reused |
-| `EMBEDDINGS_MODEL` | `intfloat/multilingual-e5-small` | Changing it re-indexes everything |
-| `EMBEDDINGS_PROVIDER` | `tei` | `tei`, or `openai` for a compatible endpoint |
-| `INDEX_INTERVAL_SECONDS` | `300` | Full reconciliation interval. Writes reindex immediately, so this only catches edits made in the Wiki.js UI |
-| `TRUST_PROXY` | `1` | Reverse proxy hops to believe. `1` suits a single proxy in front |
-| `CHUNK_MAX_CHARS` | `1200` | Chunk size ceiling |
-| `BACKUP_*` | see `.env.example` | Schedule, retention, rclone destination |
-
-Changing `EMBEDDINGS_MODEL` changes the vector width, and vectors from two
-models cannot be compared, so the indexer rebuilds the table and re-embeds every
-page. Wiki.js content is untouched.
-
-</details>
-
----
-
-## Security
-
-Each container receives only the credentials it uses. The dashboard gets neither
-`POSTGRES_PASSWORD` nor `WIKI_API_TOKEN`, so compromising it yields read access
-and nothing more. Check at any time:
-
-```bash
-docker compose exec dashboard env | grep -iE 'PASSWORD|TOKEN'
-```
-
-- Unauthenticated MCP requests get 401 and no explanation.
-- Both login paths throttle after 5 failures per address; a login link burns
-  after 3 attempts.
-- Dashboard sessions are signed cookies carrying an expiry and a nonce, never
-  the token. `HttpOnly`, `SameSite=Strict`, and cross-site posts are refused.
-- Secret comparisons are constant time.
-- Proxy headers are trusted only from loopback, so a remote client cannot forge
-  its address to escape a throttle.
-- Containers run as a non-root user.
-
-**Deliberately absent:** per-tool permissions. Any authenticated client can call
-every tool, including `delete_page`. Wiki.js keeps page history so a delete is
-recoverable, but treat `MCP_TOKEN` as full write access to your wiki. Athena
-also assumes a single owner; Wiki.js has its own users for reading the wiki.
-
-<details>
-<summary><b>Why there is an OAuth server, and what it is not</b></summary>
-
-`MCP_TOKEN` works two ways, because AI clients authenticate two ways.
-
-**Header clients** such as Cursor and Claude Desktop send
-`Authorization: Bearer <MCP_TOKEN>`. That is the whole mechanism.
-
-**Claude.ai in the browser** cannot do that. Its custom connectors only support
-OAuth, and the MCP specification requires dynamic client registration, so a
-server that accepts browser Claude has to *be* an authorization server. Athena
-implements one:
-
-1. Claude registers itself and receives a generated client id. No secret of
-   yours is involved.
-2. Claude sends you to a login page on your own server.
-3. You type `MCP_TOKEN` as the password. That is the human approval step.
-4. Athena issues Claude tokens that Athena minted itself.
-
-Those tokens are written to **`oauth-state.json`**, never to `.env`. It lives
-at `/app/state/oauth-state.json` inside the container, which is
-`${ATHENA_DATA_DIR}/mcp/oauth-state.json` on the host. Revoke every issued
-token by deleting it:
-
-```bash
-docker compose exec mcp rm -f /app/state/oauth-state.json
-docker compose restart mcp
-```
-
-Every client then has to connect again.
-
-If you never use browser Claude, ignore all of this. The bearer path does not
-touch it.
-
-</details>
-
----
-
-## Operations
-
-```bash
-docker compose logs -f mcp
-curl -s localhost:8081/stats | python3 -m json.tool
-
-# Force a full reconciliation
-docker compose exec -T indexer bun -e 'await fetch("http://127.0.0.1:8081/sync",{method:"POST"})'
-```
-
-**Upgrading.** Always back up first: Wiki.js runs its own migrations on start,
-and those are not reversible by stopping the container.
-
-```bash
-docker compose run --rm backup now
-git pull && docker compose build && docker compose up -d
-```
-
-<details>
-<summary><b>Troubleshooting</b></summary>
-
-| Symptom | Cause |
-|---|---|
-| A service exits at boot listing config | A required variable is missing or still `CHANGE_ME` |
-| Claude cannot connect, no login page | `MCP_PUBLIC_URL` has a path, or is not https |
-| Login rejects the right password | Throttled after 5 failures, wait a minute |
-| No semantic search results | `embeddings` still downloading, check its logs |
-| Dashboard shows pages behind | Indexer catching up, check its logs |
-| Tool calls fail with 401 | State file cleared or token changed, reconnect the client |
-| Postgres exits, "database files are incompatible" | The image major version changed under existing data |
-
-</details>
-
-<details>
-<summary><b>Upgrading Postgres to a new major version</b></summary>
-
-Postgres will not read a data directory written by a different major version.
-Dump, wipe, restore:
-
-```bash
-docker compose run --rm backup now             # on the OLD version
-docker compose down
-mv data/postgres data/postgres.old             # keep until you are happy
-# edit the image tag in docker-compose.yml and the FROM line in
-# docker/backup/Dockerfile to the same new major version
-docker compose build backup
 docker compose up -d postgres
-docker compose run --rm backup restore run <stamp>   # once per database
+docker compose exec -T postgres pg_restore -U athena -d athena --clean --if-exists < athena-2026-12-16.dump
 docker compose up -d
 ```
 
-The vector index restores with everything else, so nothing is re-embedded.
+Try a restore once before you rely on the dumps. The search index comes back
+with the dump; if you skip it, the indexer rebuilds it.
 
-</details>
+### Configuration
 
----
+Three values are required. The rest is optional and not in `.env.example`; add a line to
+`.env` to change one.
 
-## Development
+| Variable | Default | |
+|---|---|---|
+| `PUBLIC_URL` | required | The address you open Athena at, no path |
+| `ADMIN_PASSWORD` | required once | Password of the first admin, 12 characters or more. Only read on the first start |
+| `POSTGRES_PASSWORD` | required | Used only between the containers. Use hex |
+| `ADMIN_USERNAME` | `admin` | Name of the first admin. Only read on the first start |
+| `TRUST_PROXY` | `1` with https, else `0` | Reverse proxies in front |
+| `TZ` | `UTC` | Decides the month `save_conversation` files under |
+
+### Security
+
+**Your login**
+
+- Everyone logs in with a username and a password. Nobody can register: the first admin comes
+  from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and Athena refuses to start without a user and
+  without a password of 12 characters or more. Every other account is made by an admin. Every
+  change in the history carries the username of who made it, and usernames cannot change.
+- Passwords are stored as argon2id hashes. A wrong username and a wrong password give the same
+  answer in the same time, so the login does not tell which names exist.
+- Five failed logins lock an address for 15 minutes, doubling up to 24 hours. After 20
+  failures in an hour from anywhere, Athena accepts one attempt every 10 seconds. The counters
+  live in Postgres, so a restart does not reset them. They count per address, not per user, so
+  nobody can lock a colleague out by guessing their name. Asking for your current password
+  before a new one counts the same way.
+- The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything else on the
+  proxy's network could reach the wiki directly and forge it. Logging in forgives only your
+  own failed attempts, not the ones the same address made for another name.
+- Sessions are signed `HttpOnly` cookies that last 30 days. Each user's signing key depends on
+  their password, so a new password ends that user's other sessions, and deleting a user ends
+  theirs at once. A restart ends none. A new password does not end the user's AI logins:
+  after a password someone else knew, check **Settings → AI access** too.
+- An admin who is locked out gets a new password on the server, printed once:
+  `docker compose exec wiki bun run reset-password admin`, or `bun run reset-password <username>`
+  with `DATABASE_URL` set outside Docker.
+- The server accepts writes from browsers only from its own origin.
+
+**What an admin can do**
+
+- An admin creates users under **Users**, makes them admins or members, sets a new password
+  for them, which ends their sessions, and deletes them. Nothing else: an admin sees no space,
+  page or AI login of another user, only how many spaces each one owns. Logging in with an
+  unknown name creates nothing.
+- There is always at least one admin. The last one cannot be made a member or deleted, and
+  nobody can delete themselves: another admin has to.
+- Deleting a user ends their sessions and removes their AI logins, their memberships and their
+  statistics. Their name stays in the page history. If they own spaces, the admin picks who takes
+  them over in the same step. The admin sees how many spaces, not which.
+
+**What a user can reach**
+
+- A user sees only the spaces they own or are a member of. The server checks this on every
+  request, in search, the trash and the statistics. A space you are not in gives the same answer
+  as one that does not exist, also by an old address or a page id. One you can read but not
+  change answers that you can only read it.
+- Every user manages their own AI logins, and nobody else's: another user's login answers as
+  if it did not exist.
+- Four limits remain:
+  - A link to an upload works for every logged-in user. Someone removed from a space who kept
+    such a link can still open the file.
+  - Space addresses are shared by all users. If your new space *Notes* gets the address
+    `notes-2`, you learn that a space with the address `notes` exists somewhere.
+  - If a page you can read links to a page in a space you cannot, you see the link's text and
+    address.
+  - What someone has read, they have read. Removing a member does not take it back.
+
+**What an AI can reach**
+
+- OAuth clients register themselves but cannot do anything until you click **Allow**. Athena
+  stores token secrets as hashes.
+- Every AI login belongs to a user and is bounded by that user on every call: it reaches at
+  most the spaces its user owns or is a member of, at no more than their level. Both are read
+  again on every request, so removing a user from a space, or deleting the user, applies to
+  their AIs' next call.
+- What an AI may do within that belongs to its login, not to the OAuth scope, so a client
+  cannot ask for more than you gave it. A stored value that cannot be read counts as no
+  access, never as full access.
+- A space an AI has no access to does not exist for it: not in lists, search, statistics or
+  history, and a page there gives the same answer as a missing page, also by an old address or
+  its id. Its name is never mentioned to it. *Conversations* and *Inbox* are looked up only
+  among its user's spaces, so another user's are neither used nor named.
+- Two limits remain. If a page the AI can read links to a hidden page, the AI sees that link's
+  text and address, since they are part of the text it reads. And what an AI has already read,
+  it has read. Removing access does not take it back.
+
+**What a page can do**
+
+- Uploads need a login. Only PNG, JPEG, GIF, WebP and AVIF, recognized by their bytes, display
+  inline. Everything else, SVG included, downloads.
+- Raw HTML in pages shows as source and never runs. The app sends a strict Content Security
+  Policy.
+- Athena draws diagrams as images. Whatever a diagram contains, it cannot run scripts, load
+  anything or change the page. The cost is that links in a diagram are not clickable.
+- Pages show only uploaded images. An image from another server would let a page an AI wrote
+  send data elsewhere the moment you open it, so the browser does not load it. Upload the
+  image instead.
+
+### Development
+
+You need Bun 1.3 or later and a Postgres with pgvector for the tests:
 
 ```bash
 bun install
-bun test          # 145 tests
-bun run check     # typecheck, lint, test
+docker run -d --name athena-test-pg -e POSTGRES_USER=athena -e POSTGRES_PASSWORD=test \
+  -e POSTGRES_DB=athena_test -p 127.0.0.1:55432:5432 pgvector/pgvector:pg18
+bun run check         # typecheck, lint, tests
 ```
 
-| Package | What it is |
+Tests create a database per file on `TEST_DATABASE_URL`, which defaults to that
+container. Search tests use a fake embedding server.
+
+To run the app, build the browser app once and start the server, or use Vite
+for the browser app while you work on it:
+
+```bash
+bun run build
+DATABASE_URL=postgres://athena:test@127.0.0.1:55432/athena_dev \
+PUBLIC_URL=http://localhost:3000 \
+ADMIN_PASSWORD=dev-password-0123 bun run dev
+bun run dev:web       # Vite on :5173, proxies the server routes to :3000
+```
+
+With Vite, set `PUBLIC_URL=http://localhost:5173` for the server, because it
+only accepts writes from its own origin.
+
+The code is one package in three folders:
+
+| Folder | |
 |---|---|
-| `packages/core` | Wiki.js client, chunking, search merge, vectors, auth, config |
-| `packages/mcp` | MCP server, OAuth authorization server, the tools |
-| `packages/indexer` | Sync loop, embeddings, vector writes, internal search API |
-| `packages/dashboard` | Metrics interface |
-| `docker/backup` | Backup and restore container |
-| `website/` | The one-page site |
-| `themes/wikijs/` | Optional Wiki.js CSS and JS |
+| `src/shared` | The Markdown parser and serializer, used by the browser and the server |
+| `src/server` | Hono app, page service, login, MCP, search, statistics |
+| `src/web` | The React app and the Tiptap editor |
 
-Bun runs TypeScript directly, so there is no build step and the containers run
-the source. `bun run --cwd packages/dashboard preview` writes a `preview.html`
-with sample data.
+The browser API and the MCP tools both call the page service in
+`src/server/pages.ts`, and nothing else writes pages.
 
-How it fits together:
+Colors, type sizes, spacing and radii live in `design/tokens.json`, for the app,
+the website and the login pages alike. After changing it, run `bun run tokens`.
+`bun run screenshots` takes the pictures in this README again; it needs the
+test database and Playwright's Chromium. See [design/README.md](design/README.md).
 
-- The indexer is incremental. It fingerprints each page and skips anything
-  unchanged, so a pass over an untouched wiki costs nothing.
-- Every service with admin credentials prepares the database at boot, under an
-  advisory lock, so start order does not matter.
-- The dashboard is server-rendered HTML with inline SVG charts. No client
-  JavaScript, no chart library, no build step.
+### Release
 
-**Publishing the website.** `website/index.html` deploys to GitHub Pages on
-every push that touches it. Enable Pages once by hand first: **Settings → Pages
-→ Build and deployment → Source: GitHub Actions**. This cannot be automated,
-because creating a Pages site needs a token with administration rights and
-`GITHUB_TOKEN` does not have them.
+```bash
+# set "version" in package.json, commit, then
+git tag v2.0.0
+git push origin v2.0.0
+```
 
----
+The tag starts `.github/workflows/release.yml`. It runs every CI job on the tagged commit, stops
+if the tag is not `v` plus `version` from `package.json`, and pushes the image to
+`ghcr.io/jannismilz/athena` for amd64 and arm64. `v2.3.1` becomes the image tags `2.3.1`, `2.3`,
+`2` and `latest`. A prerelease such as `v2.4.0-rc.1` becomes only `2.4.0-rc.1`. A release made in
+the GitHub UI creates its tag and starts the same run.
+
+- **Once, after the first push:** the package starts private. On GitHub, open the profile's
+  **Packages** tab, then `athena`, **Package settings**, **Change visibility**, **Public**. No
+  workflow can do this, and until then a pull without a login is denied.
+- `latest` goes to the tag pushed last, not to the highest version.
+- Don't push a tag twice: the second run overwrites the image tags. Bump the version instead.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache 2.0, see [LICENSE](LICENSE).

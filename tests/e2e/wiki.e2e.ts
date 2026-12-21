@@ -1,0 +1,153 @@
+import { readFile } from 'node:fs/promises'
+import { type Download, expect, test } from '@playwright/test'
+import { api, login, openNewPage } from './helpers.ts'
+
+test.beforeEach(async ({ page }) => {
+  await login(page)
+})
+
+test('an edit is saved and still there after a reload', async ({ page }) => {
+  const created = await openNewPage(page, 'Reload test', 'First line.\n')
+
+  await page.locator('.tiptap').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Typed in the browser.')
+  await expect(page.locator('.status')).toHaveText('Saved', { timeout: 10_000 })
+
+  await page.reload()
+  await expect(page.locator('.tiptap')).toContainText('Typed in the browser.')
+  const stored = await api(page, 'GET', `/pages/${created.id}`)
+  expect(stored.markdown).toBe('First line.\n\nTyped in the browser.\n')
+})
+
+test('a title change saves and moves the address', async ({ page }) => {
+  const created = await openNewPage(page, `Old name ${Date.now()}`)
+  const name = `New name ${Date.now()}`
+  await page.getByLabel('Title').fill(name)
+  await page.locator('.tiptap').click()
+  await expect(page).toHaveURL(new RegExp(`/p/e2e/new-name-${name.split(' ')[2]}$`))
+  await expect(page.locator('.tree-link', { hasText: name })).toBeVisible()
+  // The old address still leads to the page, and the address bar shows the new one.
+  await page.goto(`/p/${created.path}`)
+  await expect(page.getByLabel('Title')).toHaveValue(name)
+  await expect(page).toHaveURL(/new-name-\d+$/)
+})
+
+test('an AI write during typing offers Keep mine and Load theirs', async ({ page }) => {
+  const created = await openNewPage(page, 'Conflict test', 'Shared start.\n')
+
+  await page.locator('.tiptap').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' My words.')
+  // The editor saves a second after the last key, so this write lands first.
+  await api(page, 'PUT', `/pages/${created.id}`, {
+    markdown: 'Shared start. Their words.\n',
+    baseRev: created.rev,
+  })
+
+  const keepMine = page.getByRole('button', { name: 'Keep mine', exact: true })
+  await expect(keepMine).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByRole('button', { name: 'Load theirs', exact: true })).toBeVisible()
+  await expect(page.locator('.status')).toHaveText('Not saved')
+
+  await keepMine.click()
+  await expect(page.locator('.status')).toHaveText('Saved', { timeout: 10_000 })
+  const stored = await api(page, 'GET', `/pages/${created.id}`)
+  expect(stored.markdown).toBe('Shared start. My words.\n')
+
+  // Theirs stays in the history, and so does the refused save.
+  const versions = await api<{ action: string }[]>(page, 'GET', `/pages/${created.id}/versions`)
+  expect(versions.map(v => v.action)).toContain('conflict')
+
+  // Keep mine is compared with their text, not with the refused save of the same words.
+  await page.goto(`/p/${created.path}?view=history`)
+  const diff = page.locator('.history-diff')
+  await expect(diff.locator('.line.add')).toContainText(['Shared start. My words.'])
+  await expect(diff.locator('.line.del')).toContainText(['Shared start. Their words.'])
+  await expect(diff).not.toContainText('No changes to the text.')
+})
+
+test('Load theirs replaces the text on screen', async ({ page }) => {
+  const created = await openNewPage(page, 'Load theirs test', 'Start.\n')
+
+  await page.locator('.tiptap').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' Mine.')
+  await api(page, 'PUT', `/pages/${created.id}`, { markdown: 'Rewritten.\n', baseRev: created.rev })
+
+  await page.getByRole('button', { name: 'Load theirs', exact: true }).click({ timeout: 10_000 })
+  await expect(page.locator('.tiptap')).toHaveText('Rewritten.')
+  await expect(page.locator('.status')).toHaveText('Saved')
+})
+
+test('the print view renders in the light theme and opens the print dialog', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('athena.theme', 'dark')
+    ;(window as unknown as { printed: boolean }).printed = false
+    window.print = () => {
+      ;(window as unknown as { printed: boolean }).printed = true
+    }
+  })
+  const created = await openNewPage(
+    page,
+    'Print test',
+    '# Heading\n\nSome text.\n\n```ts\nconst a = 1\n```\n',
+  )
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+
+  await page.goto(`/p/${created.path}?view=print`)
+  await expect(page.locator('.print-title')).toHaveText('Print test')
+  await expect(page.locator('.print-page h1')).toHaveText(['Print test', 'Heading'])
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  const colors = await page.evaluate(() => ({
+    background: getComputedStyle(document.querySelector('.print')!).backgroundColor,
+    text: getComputedStyle(document.querySelector('.print-page p')!).color,
+  }))
+  expect(colors.background).toBe('rgb(255, 255, 255)')
+  expect(colors.text).toBe('rgb(20, 23, 21)')
+  // Code is highlighted as in the editor, with nothing to click.
+  await expect(page.locator('.print-page .hljs-keyword')).toHaveText('const')
+  await expect(page.locator('.print-page .code-block-language')).toHaveText('TypeScript')
+  await expect(page.locator('.print-page .code-block button')).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { printed: boolean }).printed))
+    .toBe(true)
+})
+
+test('Export Markdown downloads the page as on screen, from the menu and the palette', async ({
+  page,
+}) => {
+  const target = await openNewPage(page, `Export target ${Date.now()}`)
+  const created = await openNewPage(
+    page,
+    'Export test',
+    `## Steps\n\n- One\n- Two\n\nSee [the target](/p/${target.path}).\n`,
+  )
+  const slug = created.path.split('/').at(-1)
+  const origin = new URL(page.url()).origin
+
+  await page.locator('.tiptap').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' Unsaved')
+  await expect(page.locator('.status')).not.toHaveText('Saved')
+
+  const read = async (download: Download) => {
+    expect(download.suggestedFilename()).toBe(`${slug}.md`)
+    return readFile((await download.path())!, 'utf8')
+  }
+
+  await page.getByRole('button', { name: 'Page actions' }).click()
+  const fromMenu = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'Export Markdown' }).click()
+  const text = await read(await fromMenu)
+  expect(text).toBe(
+    `# Export test\n\n## Steps\n\n- One\n- Two\n\nSee [the target](${origin}/p/${target.path}). Unsaved\n`,
+  )
+
+  await page.keyboard.press('Control+k')
+  await page.keyboard.type('>export markdown')
+  const fromPalette = page.waitForEvent('download')
+  await page.keyboard.press('Enter')
+  expect(await read(await fromPalette)).toBe(text)
+})
