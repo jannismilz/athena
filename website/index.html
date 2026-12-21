@@ -868,11 +868,11 @@ pre .comment { color: var(--code-comment); font-style: italic; }
             <span>Shell</span>
             <button type="button" class="button small" id="copy">Copy</button>
           </div>
-          <pre id="commands"><span class="comment"># clone, configure, run</span>
-git clone https://github.com/jannismilz/athena.git
-cd athena
-cp .env.example .env
-<span class="comment"># set PUBLIC_URL, ADMIN_PASSWORD and POSTGRES_PASSWORD</span>
+          <pre id="commands"><span class="comment"># two files, three values, run</span>
+mkdir athena &amp;&amp; cd athena
+curl -fsSLO https://raw.githubusercontent.com/jannismilz/athena/main/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/jannismilz/athena/main/.env.example
+<span class="comment"># set PUBLIC_URL, ADMIN_PASSWORD and POSTGRES_PASSWORD in .env</span>
 docker compose up -d</pre>
         </div>
 
@@ -880,7 +880,7 @@ docker compose up -d</pre>
           <li>
             <div>
               <h3>Fill in three values</h3>
-              <p>Copy <code>.env.example</code> to <code>.env</code> and set <code>PUBLIC_URL</code>,
+              <p>Open <code>.env</code> and set <code>PUBLIC_URL</code>,
                  <code>ADMIN_PASSWORD</code> (12 characters or more) and <code>POSTGRES_PASSWORD</code>.
                  The first start creates the admin.</p>
             </div>
@@ -888,7 +888,8 @@ docker compose up -d</pre>
           <li>
             <div>
               <h3>Bring the stack up</h3>
-              <p>Three containers: the wiki, the embedding model and Postgres. On first start
+              <p>Docker pulls the released image, nothing is built. Three containers start: the wiki,
+                 the embedding model and Postgres. On first start
                  the model downloads a few hundred MB. Saving and keyword search work right away.</p>
             </div>
           </li>

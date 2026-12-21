@@ -166,17 +166,21 @@ leave the server.
 You need Docker and about ten minutes. Claude.ai also needs a domain with TLS to reach it.
 
 ```bash
-git clone https://github.com/jannismilz/athena.git
-cd athena
-cp .env.example .env
+mkdir athena && cd athena
+curl -fsSLO https://raw.githubusercontent.com/jannismilz/athena/main/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/jannismilz/athena/main/.env.example
 $EDITOR .env          # PUBLIC_URL, ADMIN_PASSWORD (12+ characters), POSTGRES_PASSWORD
 docker compose up -d
 ```
 
+Those two files are the whole installation. The wiki itself is the image
+`ghcr.io/jannismilz/athena`, published for amd64 and arm64 with each release, so nothing is built
+on your machine.
+
 1. **Fill in three values.** `PUBLIC_URL`, `ADMIN_PASSWORD` with 12 characters or more, and
    `POSTGRES_PASSWORD`. Everything else has a default.
-2. **Bring the stack up.** Three containers start: the wiki, the embedding model and Postgres.
-   On first start TEI downloads the model, a few hundred MB. Saving and keyword search work
+2. **Bring the stack up.** Docker pulls the images and starts three containers: the wiki, the
+   embedding model and Postgres. On first start TEI downloads the model, a few hundred MB. Saving and keyword search work
    right away, and search by meaning starts once the model is loaded.
 3. **Log in and create a space.** Open `PUBLIC_URL`, log in as `admin` with `ADMIN_PASSWORD`
    and write your first page. Change the password under **Settings → Session**; the one in
@@ -185,10 +189,12 @@ docker compose up -d
 4. **Connect your assistant.** See the next section.
 
 No container publishes a port: the wiki is reached through a [reverse proxy](#2-reverse-proxy).
-To try it on your own machine, set `PUBLIC_URL=http://localhost:3000` and add a mapping to the
-`wiki` service in `docker-compose.yml`:
+To try it on your own machine, set `PUBLIC_URL=http://localhost:3000` and put a port mapping
+into a `docker-compose.override.yml` next to the compose file:
 
 ```yaml
+services:
+  wiki:
     ports: ['127.0.0.1:3000:3000']
 ```
 
@@ -198,27 +204,22 @@ To try it on your own machine, set `PUBLIC_URL=http://localhost:3000` and add a 
 
 > [!NOTE]
 > **Coming from v1?** Nothing migrates from the Wiki.js version; this one starts empty, and
-> the two can run side by side under two addresses. Use a new checkout, not the folder v1
+> the two can run side by side under two addresses. Use a new folder, not the one v1
 > runs from. On Dokploy, deploy it as a new app, and the old one stays untouched. With plain
 > Docker Compose both are the project `athena` and would replace each other's containers,
 > so add `COMPOSE_PROJECT_NAME=athena-v2` to the new `.env`. The volumes and the network
 > then start with `athena-v2` instead of `athena`.
 
-**Without building.** Each release is published as `ghcr.io/jannismilz/athena`, for amd64 and
-arm64. You still need the checkout for the compose file and `.env`. Pull the image and use it for
-the `wiki` service in a `docker-compose.override.yml`:
+**Updating.** The compose file asks for the image tag `2`, which moves with each 2.x release,
+and looks for a newer one on every start. So this updates Athena, and the database migrates
+itself when the new version starts:
 
 ```bash
-docker pull ghcr.io/jannismilz/athena:2
+docker compose up -d
 ```
 
-```yaml
-services:
-  wiki:
-    image: ghcr.io/jannismilz/athena:2
-```
-
-`2` moves with each 2.x release. Name a full version such as `2.0.0` to stay on one.
+To stay on one release, name it in `.env`, for example `ATHENA_VERSION=2.0.0`. Make a
+[backup](#backups) before you update.
 
 For a real server, see [Deploy to a server](#deploy-to-a-server).
 
@@ -451,7 +452,7 @@ Follow [Install](#install) with your domain as `PUBLIC_URL`, and keep the secret
 
 The database and the embedding model live in two Docker volumes, `athena_postgres` and
 `athena_tei`. On Dokploy, or with `COMPOSE_PROJECT_NAME` set, they start with that name
-instead. The checkout holds no data, so you can delete it and clone it again.
+instead. The folder holds no data, only the compose file and `.env`.
 `docker compose down` keeps the volumes. `docker compose down -v` deletes them, and with them
 every page.
 
@@ -459,10 +460,12 @@ every page.
 
 The proxy does TLS and forwards your domain to the `wiki` service on port `3000`.
 
-**Dokploy.** Create a Docker Compose app from this repository, put the three values under
+**Dokploy.** Create a Docker Compose app from this repository, or paste `docker-compose.yml`
+into a raw one. Put the three values under
 *Environment*, and add your domain under *Domains* with service `wiki` and port `3000`. Dokploy
 connects its proxy by itself and names the containers and volumes after the app, so the compose
-file needs no change and a second install never touches the first.
+file needs no change and a second install never touches the first. A redeploy pulls the newest
+2.x image.
 
 **A proxy of your own.** Connect its container to the network `athena_default`
 (`docker network connect athena_default <proxy>`) and forward to `http://wiki:3000`.
@@ -540,6 +543,7 @@ Three values are required. The rest is optional and not in `.env.example`; add a
 | `ADMIN_PASSWORD` | required once | Password of the first admin, 12 characters or more. Only read on the first start |
 | `POSTGRES_PASSWORD` | required | Used only between the containers. Use hex |
 | `ADMIN_USERNAME` | `admin` | Name of the first admin. Only read on the first start |
+| `ATHENA_VERSION` | `2` | Tag of the image `ghcr.io/jannismilz/athena`. `2` follows the 2.x releases, `2.0.0` stays on one |
 | `TRUST_PROXY` | `1` with https, else `0` | Reverse proxies in front |
 | `TZ` | `UTC` | Decides the month `save_conversation` files under |
 
@@ -657,6 +661,13 @@ bun run dev:web       # Vite on :5173, proxies the server routes to :3000
 
 With Vite, set `PUBLIC_URL=http://localhost:5173` for the server, because it
 only accepts writes from its own origin.
+
+`docker-compose.yml` runs the released image. To run the whole stack on the image built from
+your checkout:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
 
 The code is one package in three folders:
 

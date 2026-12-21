@@ -1,0 +1,9 @@
+# Builds the wiki from this checkout instead of pulling the released image:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+
+services:
+  wiki:
+    build: .
+    image: athena:local
+    pull_policy: build
