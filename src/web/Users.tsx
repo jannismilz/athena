@@ -58,8 +58,7 @@ export function Users() {
         </button>
       </header>
       <p className="muted">
-        Nobody can register: every account is made here. Pass the first password on yourself; the
-        user changes it under Settings. Admins manage users and see nothing more of anyone's spaces
+        Nobody can register. Admins manage users and see nothing more of anyone's spaces
         than a member does.
       </p>
       {error && <p className="error">{error}</p>}
