@@ -391,7 +391,7 @@ has a *Conversations*.
 
 ### Tools
 
-Your assistant gets 17 tools.
+Your assistant gets 18 tools.
 
 | Reading | |
 |---|---|
@@ -406,6 +406,7 @@ Your assistant gets 17 tools.
 | Writing | |
 |---|---|
 | `create_space` | Start a new space |
+| `rename_space` | Rename a space |
 | `create_page` | Start a new page |
 | `edit_page` | Replace one exact passage and leave the rest alone |
 | `append_to_page` | Add under a heading and leave the rest alone |

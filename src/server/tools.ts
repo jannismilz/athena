@@ -47,6 +47,8 @@ Writing:
     again and redo your change on the current text.
   - create_page needs a parent: a space slug or a page path. The path comes
     from the title, and titles may contain any characters.
+  - rename_space renames a space your user owns. Its paths change with it, and
+    the old ones keep working.
   - save_conversation files a summary of this conversation. capture_note drops
     an unsorted note into the Inbox for your user to file later.
   - delete_page moves a page and its subpages to the trash. Someone with write
@@ -439,6 +441,30 @@ export function registerTools(
         return { name: space.name, slug: space.slug }
       },
     )
+
+  tool(
+    'rename_space',
+    {
+      title: 'Rename a space',
+      description:
+        'Give a space a new name. Its slug follows the name, so paths in it change; the old ' +
+        'ones keep working. Only for spaces your user owns.',
+      inputSchema: {
+        space: z.string().min(1).describe('Space slug, such as work'),
+        name: z.string().min(1).describe('New name, such as Home Lab'),
+      },
+      annotations: WRITE,
+    },
+    async ({ space, name }, event) => {
+      const found = await wiki.resolve(space)
+      if (found?.kind !== 'space') {
+        throw new NotFoundError(`No space at "${space}". list_spaces shows the spaces.`)
+      }
+      const renamed = await wiki.renameSpace(found.space.id, name)
+      event.pagePath = renamed.slug
+      return { name: renamed.name, slug: renamed.slug, previousSlug: found.space.slug }
+    },
+  )
 
   tool(
     'create_page',

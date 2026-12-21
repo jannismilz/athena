@@ -130,8 +130,7 @@ export function apiRoutes(services: Services): Hono<Env> {
 
   app.patch('/spaces/:id', async c => {
     const { name } = await body(c.req.raw, z.object({ name: z.string() }))
-    const space = await ownedSpace(c)
-    return c.json(await pages.updateSpace(space.id, { name }))
+    return c.json(await (await wikiFor(c)).renameSpace(id(c.req.param('id')), name))
   })
 
   app.delete('/spaces/:id', async c => {

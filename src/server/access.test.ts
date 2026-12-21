@@ -509,6 +509,52 @@ describe("a user's AI", () => {
   })
 })
 
+describe('renameSpace', () => {
+  test('only the owner renames, and an AI of theirs only where it may write', async () => {
+    const gwen = await testUser(sql, 'gwen', 'member')
+    const hal = await testUser(sql, 'hal', 'member')
+    const shared = await pages.createSpace('Workshop', gwen.id)
+    const hidden = await pages.createSpace('Attic', gwen.id)
+    await setMember(sql, shared.id, hal.id, 'write')
+
+    // A member with write access who is not the owner is refused, person or AI.
+    for (const wiki of [await userWiki(sql, pages, hal.id), await asAi(FULL_ACCESS, hal)]) {
+      const error = await wiki.renameSpace(shared.id, 'Hals').catch(e => e)
+      expect(error).toBeInstanceOf(AccessError)
+      expect(error.message).toBe('Only the owner of "Workshop" can rename it.')
+    }
+    // So is a reader.
+    await setMember(sql, shared.id, hal.id, 'read')
+    await expect(
+      (await userWiki(sql, pages, hal.id)).renameSpace(shared.id, 'Hals'),
+    ).rejects.toThrow(AccessError)
+    // A hidden space answers like a missing one: 404, not 403.
+    const blind = await userWiki(sql, pages, hal.id)
+    const hiddenError = await blind.renameSpace(hidden.id, 'Hals').catch(e => e)
+    const missingError = await blind.renameSpace(987654, 'Hals').catch(e => e)
+    expect(hiddenError).toBeInstanceOf(NotFoundError)
+    expect(hiddenError.message).toBe(missingError.message.replace('987654', String(hidden.id)))
+
+    // An AI of the owner's that may only read there is refused by its own limit.
+    const limited = await asAi({ default: 'write', spaces: { [shared.id]: 'read' } }, gwen)
+    const limitError = await limited.renameSpace(shared.id, 'Gwens').catch(e => e)
+    expect(limitError).toBeInstanceOf(AccessError)
+    expect(limitError.message).toBe(`You can read "Workshop", but not change it. ${ASK_TO_ALLOW}`)
+    expect((await pages.getSpace(shared.id)).name).toBe('Workshop')
+
+    // The owner renames, the slug follows, and the old one still finds the space.
+    const wiki = await asAi(FULL_ACCESS, gwen)
+    const renamed = await wiki.renameSpace(shared.id, '  Gwens   Workshop ')
+    expect(renamed).toMatchObject({ id: shared.id, name: 'Gwens Workshop', slug: 'gwens-workshop' })
+    expect((await wiki.listSpaces()).find(s => s.id === shared.id)?.name).toBe('Gwens Workshop')
+    const old = await wiki.resolve(shared.slug)
+    expect(old?.kind === 'space' && old.space.id).toBe(shared.id)
+    // A person who owns it may too.
+    const back = await (await userWiki(sql, pages, gwen.id)).renameSpace(shared.id, 'Workshop')
+    expect(back.slug).toBe(shared.slug)
+  })
+})
+
 describe('a person', () => {
   test('sees only what they own or are a member of, and owns what they create', async () => {
     const anna = await testUser(sql, 'anna', 'member')

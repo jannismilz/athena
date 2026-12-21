@@ -16,6 +16,7 @@ import type { Services } from './services.ts'
 
 const WRITE_TOOLS = [
   'create_space',
+  'rename_space',
   'create_page',
   'edit_page',
   'append_to_page',

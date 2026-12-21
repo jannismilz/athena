@@ -152,6 +152,7 @@ describe('tools', () => {
       'list_pages',
       'list_spaces',
       'move_page',
+      'rename_space',
       'restore_page_version',
       'save_conversation',
       'search_knowledge',
@@ -316,6 +317,36 @@ describe('tools', () => {
     expect(moved.data).toMatchObject({ path: 'archive/old-servers', previousPath: 'work/servers' })
     const dns = await call(cursor, 'get_page', { path: 'work/servers/dns' })
     expect(dns.data.path).toBe('archive/old-servers/dns')
+  })
+
+  test('rename_space renames and keeps the old address', async () => {
+    await call(cursor, 'create_space', { name: 'Garden' })
+    await call(cursor, 'create_page', { parent: 'garden', title: 'Roses', content: 'Prune.' })
+    const renamed = await call(cursor, 'rename_space', { space: 'garden', name: 'Back Garden' })
+    expect(renamed.data).toEqual({
+      name: 'Back Garden',
+      slug: 'back-garden',
+      previousSlug: 'garden',
+    })
+    const roses = await call(cursor, 'get_page', { path: 'garden/roses' })
+    expect(roses.data.path).toBe('back-garden/roses')
+    const spaces = await call(cursor, 'list_spaces')
+    expect(spaces.data).toContainEqual({ name: 'Back Garden', slug: 'back-garden', pages: 1 })
+    expect(spaces.text).not.toContain('"Garden"')
+    // The old slug finds the space too.
+    const again = await call(cursor, 'rename_space', { space: 'garden', name: 'Yard' })
+    expect(again.data).toEqual({ name: 'Yard', slug: 'yard', previousSlug: 'back-garden' })
+  })
+
+  test('rename_space refuses a page path and a missing space', async () => {
+    const page = await call(cursor, 'rename_space', { space: 'yard/roses', name: 'Roses' })
+    expect(page.ok).toBe(false)
+    expect(page.text).toBe('No space at "yard/roses". list_spaces shows the spaces.')
+    const missing = await call(cursor, 'rename_space', { space: 'nowhere', name: 'Somewhere' })
+    expect(missing.ok).toBe(false)
+    expect(missing.text).toStartWith('No space at "nowhere"')
+    expect((await pages.listSpaces()).map(s => s.name)).toContain('Yard')
+    expect((await pages.listSpaces()).map(s => s.name)).not.toContain('Roses')
   })
 
   test('delete_page sends a page to the trash', async () => {
@@ -486,7 +517,7 @@ describe('permissions', () => {
   const writable = (t: Target, result: Result) => {
     if (t.level === 'write') return expect(result.ok).toBe(true)
     expect(result.ok).toBe(false)
-    if (t.level === 'none') expect(result.text).toMatch(/^No (page|space or page) at /)
+    if (t.level === 'none') expect(result.text).toMatch(/^No (page|space|space or page) at /)
     else expect(result.text).toContain('You can read "Library", but not change it.')
   }
 
@@ -496,7 +527,11 @@ describe('permissions', () => {
    */
   const CASES: Record<
     string,
-    (t: Target) => Promise<{ args: Record<string, unknown>; check: (r: Result) => void }>
+    (t: Target) => Promise<{
+      args: Record<string, unknown>
+      check: (r: Result) => void
+      after?: () => Promise<unknown>
+    }>
   > = {
     search_knowledge: async t => ({
       args: { query: t.word },
@@ -535,6 +570,15 @@ describe('permissions', () => {
     create_space: async t => ({
       args: { name: `Made from ${t.space.slug}` },
       check: r => expect(r.ok).toBe(true),
+    }),
+    rename_space: async t => ({
+      args: { space: t.space.slug, name: `${t.name} Renamed` },
+      check: r => {
+        writable(t, r)
+        expect(r.data?.slug ?? null).toBe(t.level === 'write' ? `${t.space.slug}-renamed` : null)
+      },
+      // Back to the old name, so the cases after this one find their slugs.
+      after: () => pages.updateSpace(t.space.id, { name: t.name }),
     }),
     create_page: async t => ({
       args: { parent: t.space.slug, title: 'Fresh', content: 'New.' },
@@ -582,8 +626,9 @@ describe('permissions', () => {
     for (const tool of tools) {
       for (const t of targets) {
         const before = await pages.getPage(t.pageId)
-        const { args, check } = await CASES[tool.name]!(t)
+        const { args, check, after } = await CASES[tool.name]!(t)
         const result = await call(limited, tool.name, args)
+        await after?.()
         try {
           check(result)
           expect(result.text).not.toContain(secretWord)
@@ -673,6 +718,7 @@ describe('permissions', () => {
     for (const [name, args] of [
       ['create_page', { parent: 'open', title: 'Sneaky', content: 'x' }],
       ['create_space', { name: 'Sneaky' }],
+      ['rename_space', { space: 'open', name: 'Sneaky' }],
       ['delete_page', { path: target('Open').path }],
       ['capture_note', { title: 'Sneaky', content: 'x' }],
     ] as const) {
@@ -680,6 +726,7 @@ describe('permissions', () => {
     }
     expect(await count()).toBe(before)
     expect((await pages.listSpaces()).length).toBe(spaces)
+    expect((await pages.getSpace(target('Open').space.id)).name).toBe('Open')
   })
 
   test('a change in the settings applies to the next call', async () => {
@@ -923,6 +970,29 @@ describe('AI logins per user', () => {
     expect(annas.text).not.toContain('Bens Garage')
   })
 
+  test("only the owner's AI renames a space", async () => {
+    const shared = await pages.createSpace('Annas Workshop', anna.id)
+    await setMember(sql, shared.id, ben.id, 'write')
+    for (const space of [shared.slug, open.slug]) {
+      const refused = await call(benClient, 'rename_space', { space, name: 'Bens Now' })
+      expect(refused.ok).toBe(false)
+      expect(refused.text).toContain('Only the owner')
+    }
+    expect((await pages.getSpace(shared.id)).name).toBe('Annas Workshop')
+    expect((await pages.getSpace(open.id)).name).toBe('Open Club')
+    // anna's space ben cannot see is as unknown as a missing one.
+    const hidden = await call(benClient, 'rename_space', { space: annasPaths[1]!, name: 'X' })
+    const missing = await call(benClient, 'rename_space', { space: 'nothing', name: 'X' })
+    expect(hidden.text).toBe(missing.text.replace('nothing', annasPaths[1]!))
+
+    const own = await call(annaClient, 'rename_space', { space: shared.slug, name: 'Annas Shed' })
+    expect(own.data).toEqual({
+      name: 'Annas Shed',
+      slug: 'annas-shed',
+      previousSlug: shared.slug,
+    })
+  })
+
   test('two users can each have a token named Cursor, and cannot touch each other’s', async () => {
     const bensList = await (await app.request('/api/ai/tokens', { headers: browserOf(ben) })).json()
     expect(bensList.map((t: { name: string }) => t.name)).toEqual(['Cursor'])
@@ -983,5 +1053,21 @@ describe('AI logins per user', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
     expect(response.status).toBe(401)
+  })
+
+  test('an AI limited to reading a space its user owns cannot rename it', async () => {
+    const reader = await connect(
+      (
+        await createToken(
+          'Owner Reader',
+          { default: 'write', spaces: { [bens.id]: 'read' } },
+          browserOf(ben),
+        )
+      ).token,
+    )
+    const refused = await call(reader, 'rename_space', { space: bens.slug, name: 'Bens Den' })
+    expect(refused.ok).toBe(false)
+    expect(refused.text).toContain('You can read "Bens Lab", but not change it.')
+    expect((await pages.getSpace(bens.id)).name).toBe('Bens Lab')
   })
 })
