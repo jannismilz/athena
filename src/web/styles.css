@@ -1735,11 +1735,12 @@ span.code-block-language {
 
 .page-body {
   /*
-   * The text column sits in the middle. The outline takes the right margin. Where the margin is
-   * too narrow for it, the column moves left instead of the outline covering the text.
+   * The outline has a track of its own at the right (its 210px and the --space-7 before it), and
+   * the text column sits in the middle of what is left: the room Full width fills. So Full and
+   * Normal widen and narrow the text on both sides alike, and the outline never moves.
    */
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--measure) + 28px)) minmax(258px, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--measure) + 28px)) minmax(0, 1fr) 258px;
   padding: 0 var(--space-5) 30vh;
 }
 .page-column {
@@ -1749,7 +1750,7 @@ span.code-block-language {
   padding: 0 0 0 28px;
 }
 .page-aside {
-  grid-column: 3;
+  grid-column: 4;
   width: 210px;
   margin-left: var(--space-7);
 }
@@ -1775,18 +1776,19 @@ span.code-block-language {
   color: var(--text-3);
 }
 
-/* Full width: the text takes the left margin too. The outline keeps its column (its 210px and
-   the --space-7 before it). `data-width` is the page's own width, or else the reader's setting. */
+/* Full width: the text takes both margins beside it. `data-width` is your width for the page,
+   or else your default. */
 .page-body[data-width="full"] {
-  grid-template-columns: 0 minmax(0, 1fr) 258px;
+  grid-template-columns: 0 minmax(0, 1fr) 0 258px;
 }
 
+/* No room for the outline: it goes, and its track with it. */
 @media (max-width: 1180px) {
   .page-body {
-    grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--measure) + 28px)) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--measure) + 28px)) minmax(0, 1fr) 0;
   }
   .page-body[data-width="full"] {
-    grid-template-columns: 0 minmax(0, 1fr) 0;
+    grid-template-columns: 0 minmax(0, 1fr) 0 0;
   }
   .page-aside {
     display: none;
