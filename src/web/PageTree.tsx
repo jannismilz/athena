@@ -1,6 +1,7 @@
 /**
  * The page tree of a space: expand and collapse, add a subpage, and drag and drop to reorder
  * or to move a page under another one. In a space you can only read, only the first.
+ * A click on a page's title opens the page and shows its subpages; only the arrow hides them.
  */
 
 import { type DragEvent, useEffect, useMemo, useState } from 'react'
@@ -200,6 +201,10 @@ export function PageTree() {
                 className="tree-link"
                 aria-current={page.id === current?.id ? 'page' : undefined}
                 draggable={false}
+                // Opening a page shows what is in it. Only the arrow hides it again.
+                onClick={() => {
+                  if (kids && !open) setExpanded(old => new Set(old).add(page.id))
+                }}
               >
                 {page.title}
               </Link>
