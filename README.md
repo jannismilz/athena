@@ -166,7 +166,7 @@ leave the server.
 You need Docker and about ten minutes. Claude.ai also needs a domain with TLS to reach it.
 
 ```bash
-git clone -b v2 https://github.com/jannismilz/athena.git
+git clone https://github.com/jannismilz/athena.git
 cd athena
 cp .env.example .env
 $EDITOR .env          # PUBLIC_URL, ADMIN_PASSWORD (12+ characters), POSTGRES_PASSWORD
@@ -197,9 +197,12 @@ To try it on your own machine, set `PUBLIC_URL=http://localhost:3000` and add a 
 > into it.
 
 > [!NOTE]
-> **Coming from v1?** Nothing migrates from the Wiki.js version; this one starts empty. On
-> Dokploy, deploy it as a new app and the old one stays untouched. With plain Docker Compose
-> both are the project `athena`, so stop v1 first.
+> **Coming from v1?** Nothing migrates from the Wiki.js version; this one starts empty, and
+> the two can run side by side under two addresses. Use a new checkout, not the folder v1
+> runs from. On Dokploy, deploy it as a new app, and the old one stays untouched. With plain
+> Docker Compose both are the project `athena` and would replace each other's containers,
+> so add `COMPOSE_PROJECT_NAME=athena-v2` to the new `.env`. The volumes and the network
+> then start with `athena-v2` instead of `athena`.
 
 **Without building.** Each release is published as `ghcr.io/jannismilz/athena`, for amd64 and
 arm64. You still need the checkout for the compose file and `.env`. Pull the image and use it for
@@ -289,9 +292,9 @@ The details, for when you run Athena for real.
   settings, act on the open page (history, PDF and Markdown export, copy as
   Markdown, move, trash), show the space's members, rename, delete or leave
   the space, switch the theme, log out. Commands that would change a space
-  you can only read are left out. Start with `>` for commands only. A name nothing has yet is offered as
-  *Create page "…"* and *Create space "…"* once the search has finished. The
-  page menu lists the same page commands.
+  you can only read are left out. Start with `>` for commands only. A name
+  nothing has yet is offered as *Create page "…"* and *Create space "…"* once
+  the search has finished. The page menu lists the same page commands.
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/palette-dark.png">
@@ -339,16 +342,16 @@ The details, for when you run Athena for real.
   found nothing, the state of the search index, and how much space uploads use.
   They are your own: pages of the spaces you can read, your own searches and AI
   calls. The sizes of uploads and the database cover the whole install, so only
-  admins see them.
-  The AI calls, searches and failures cover the last 7, 30 or 90 days, the last
-  year, or all time; beyond a year the chart counts calls per month.
+  admins see them. The AI calls, searches and failures cover the last 7, 30 or
+  90 days, the last year, or all time; beyond a year the chart counts calls per
+  month.
 
 Markdown is the only stored format. The browser and the server share one parser
 and one serializer, and the server normalizes every write with them. An AI's
 `* item` is stored as `- item`, so your next typo fix shows up in the diff as a
 typo fix and nothing else. If normalizing would change the words of a page, the
-server refuses the write. Raw HTML is kept as source and never runs. A page can hold up to 200,000
-characters; beyond that, split it into subpages.
+server refuses the write. Raw HTML is kept as source and never runs. A page can
+hold up to 200,000 characters; beyond that, split it into subpages.
 
 ### Names and permissions
 
@@ -447,7 +450,8 @@ Follow [Install](#install) with your domain as `PUBLIC_URL`, and keep the secret
 `chmod 600 .env`.
 
 The database and the embedding model live in two Docker volumes, `athena_postgres` and
-`athena_tei` (on Dokploy they start with the app's name instead). The checkout holds no data, so you can delete it and clone it again.
+`athena_tei`. On Dokploy, or with `COMPOSE_PROJECT_NAME` set, they start with that name
+instead. The checkout holds no data, so you can delete it and clone it again.
 `docker compose down` keeps the volumes. `docker compose down -v` deletes them, and with them
 every page.
 
@@ -545,8 +549,8 @@ Three values are required. The rest is optional and not in `.env.example`; add a
 
 - Everyone logs in with a username and a password. Nobody can register: the first admin comes
   from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and Athena refuses to start without a user and
-  without a password of 12 characters or more. Every other account is made by an admin. Every change in the history carries the username
-  of who made it, and usernames cannot change.
+  without a password of 12 characters or more. Every other account is made by an admin. Every
+  change in the history carries the username of who made it, and usernames cannot change.
 - Passwords are stored as argon2id hashes. A wrong username and a wrong password give the same
   answer in the same time, so the login does not tell which names exist.
 - Five failed logins lock an address for 15 minutes, doubling up to 24 hours. After 20
@@ -555,8 +559,8 @@ Three values are required. The rest is optional and not in `.env.example`; add a
   nobody can lock a colleague out by guessing their name. Asking for your current password
   before a new one counts the same way.
 - The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything else on the
-  proxy's network could reach the wiki directly and forge it. Logging in forgives only your own failed
-  attempts, not the ones the same address made for another name.
+  proxy's network could reach the wiki directly and forge it. Logging in forgives only your
+  own failed attempts, not the ones the same address made for another name.
 - Sessions are signed `HttpOnly` cookies that last 30 days. Each user's signing key depends on
   their password, so a new password ends that user's other sessions, and deleting a user ends
   theirs at once. A restart ends none. A new password does not end the user's AI logins:
@@ -568,11 +572,10 @@ Three values are required. The rest is optional and not in `.env.example`; add a
 
 **What an admin can do**
 
-- There is no registration. Every account after the first admin is created by an admin under
-  **Users**, and `POST /login` with an unknown name creates nothing.
-- An admin creates users, makes them admins or members, sets a new password for them, which
-  ends their sessions, and deletes them. Nothing else: an admin sees no space, page or AI login of
-  another user, only how many spaces each one owns.
+- An admin creates users under **Users**, makes them admins or members, sets a new password
+  for them, which ends their sessions, and deletes them. Nothing else: an admin sees no space,
+  page or AI login of another user, only how many spaces each one owns. Logging in with an
+  unknown name creates nothing.
 - There is always at least one admin. The last one cannot be made a member or deleted, and
   nobody can delete themselves: another admin has to.
 - Deleting a user ends their sessions and removes their AI logins, their memberships and their
@@ -585,8 +588,8 @@ Three values are required. The rest is optional and not in `.env.example`; add a
   request, in search, the trash and the statistics. A space you are not in gives the same answer
   as one that does not exist, also by an old address or a page id. One you can read but not
   change answers that you can only read it.
-- Being an admin gives no access to spaces. An admin only manages users. Every user manages
-  their own AI logins, and nobody else's: another user's login answers as if it did not exist.
+- Every user manages their own AI logins, and nobody else's: another user's login answers as
+  if it did not exist.
 - Four limits remain:
   - A link to an upload works for every logged-in user. Someone removed from a space who kept
     such a link can still open the file.

@@ -5,8 +5,9 @@
 #
 # No container publishes a port. A reverse proxy forwards your domain to
 # wiki:3000; on Dokploy, add the domain to the service "wiki" and nothing else.
-# Postgres and TEI are reachable only from the wiki. All state is in Postgres, apart from the model TEI downloads on first start. Both live
-# in Docker volumes. There is no backup container: see "Backups" in the README.
+# Postgres and TEI are reachable only from the wiki. All state is in Postgres,
+# apart from the model TEI downloads on first start. Both live in Docker
+# volumes. There is no backup container: see "Backups" in the README.
 
 name: athena
 
