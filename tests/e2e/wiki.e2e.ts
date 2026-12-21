@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { type Download, expect, test } from '@playwright/test'
+import { type Download, expect, type Locator, test } from '@playwright/test'
 import { api, login, openNewPage } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
@@ -193,6 +193,23 @@ test("Full width is each user's own for a page, beside the save status, and wins
   const text = '## First\n\nSome text.\n\n## Second\n\nMore text.\n'
   const other = await openNewPage(page, 'Width other', text)
   const created = await openNewPage(page, 'Width test', text)
+  // A width shows before it is saved, so a click is followed until its save has answered: going
+  // to another page right after it would drop the save.
+  const saved = async (control: Locator) => {
+    const answer = control
+      .page()
+      .waitForResponse(
+        response =>
+          response.request().method() === 'PUT' &&
+          /\/width(s\/default)?$/.test(new URL(response.url()).pathname),
+      )
+    await control.click()
+    await answer
+  }
+  // The default is the account's: a second try starts from Normal too.
+  await api<unknown>(page, 'PUT', '/widths/default', { width: 'normal' })
+  await page.reload()
+  await expect(page.locator('.tiptap')).toBeVisible()
   const body = page.locator('.page-body')
   const column = page.locator('.page-column')
   const outline = page.getByRole('navigation', { name: 'Outline' })
@@ -201,7 +218,7 @@ test("Full width is each user's own for a page, beside the save status, and wins
   const normal = (await column.boundingBox())!.width
 
   await expect(button).toHaveAttribute('aria-pressed', 'false')
-  await button.click()
+  await saved(button)
   await expect(button).toHaveAttribute('aria-pressed', 'true')
   await expect(body).toHaveAttribute('data-width', 'full')
   await expect.poll(async () => (await column.boundingBox())!.width).toBeGreaterThan(normal + 200)
@@ -229,8 +246,10 @@ test("Full width is each user's own for a page, beside the save status, and wins
   await fresh.close()
 
   // Someone who only reads the space has a width of their own, and yours stays.
+  // A second try of this test finds the first one's reader still there, so each has its own.
+  const username = `wren${test.info().retry}${test.info().repeatEachIndex}`
   const reader = await api<{ id: number }>(page, 'POST', '/users', {
-    username: 'wren',
+    username,
     password: 'wren-password-1234567',
     role: 'member',
   })
@@ -238,13 +257,13 @@ test("Full width is each user's own for a page, beside the save status, and wins
   await api<unknown>(page, 'PUT', `/spaces/${spaceId}/members/${reader.id}`, { level: 'read' })
   const wrens = await page.context().browser()!.newContext()
   const wren = await wrens.newPage()
-  await login(wren, { username: 'wren', password: 'wren-password-1234567' })
+  await login(wren, { username, password: 'wren-password-1234567' })
   await wren.goto(`/p/${created.path}`)
   await expect(wren.getByText('Read only', { exact: true })).toBeVisible()
   await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
-  await wren.locator('.page-bar').getByRole('button', { name: 'Full width' }).click()
+  await saved(wren.locator('.page-bar').getByRole('button', { name: 'Full width' }))
   await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'full')
-  await wren.locator('.page-bar').getByRole('button', { name: 'Full width' }).click()
+  await saved(wren.locator('.page-bar').getByRole('button', { name: 'Full width' }))
   await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
   await wren.reload()
   await expect(wren.locator('.tiptap')).toBeVisible()
@@ -263,7 +282,7 @@ test("Full width is each user's own for a page, beside the save status, and wins
   // The setting widens the pages without a width of their own, in every browser you use.
   await page.goto('/settings')
   const setting = page.getByRole('radiogroup', { name: 'Page width' })
-  await setting.getByRole('radio', { name: 'Full' }).click()
+  await saved(setting.getByRole('radio', { name: 'Full' }))
   await page.goto(`/p/${other.path}`)
   await expect(body).toHaveAttribute('data-width', 'full')
   const another = await page
@@ -283,7 +302,7 @@ test("Full width is each user's own for a page, beside the save status, and wins
   await page.goto(`/p/${created.path}`)
   await expect(page.locator('.tiptap')).toBeVisible()
   await page.getByRole('button', { name: 'Page actions' }).click()
-  await page.getByRole('menuitem', { name: 'Normal width' }).click()
+  await saved(page.getByRole('menuitem', { name: 'Normal width' }))
   await expect(body).toHaveAttribute('data-width', 'normal')
   await expect(button).toHaveAttribute('aria-pressed', 'false')
   await page.reload()
@@ -293,7 +312,7 @@ test("Full width is each user's own for a page, beside the save status, and wins
 
   // The default is the account's: the tests after this one start from Normal.
   await page.goto('/settings')
-  await setting.getByRole('radio', { name: 'Normal' }).click()
+  await saved(setting.getByRole('radio', { name: 'Normal' }))
   await expect(setting.getByRole('radio', { name: 'Normal' })).toHaveAttribute(
     'aria-checked',
     'true',
