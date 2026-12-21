@@ -151,3 +151,37 @@ test('Export Markdown downloads the page as on screen, from the menu and the pal
   await page.keyboard.press('Enter')
   expect(await read(await fromPalette)).toBe(text)
 })
+
+test('a click on a page in the tree shows its subpages, and only the arrow hides them', async ({
+  page,
+}) => {
+  const n = Date.now()
+  const start = await openNewPage(page, `Tree start ${n}`)
+  const { spaceId } = await api<{ spaceId: number }>(page, 'GET', `/pages/${start.id}`)
+  const shelf = await api(page, 'POST', '/pages', { spaceId, title: `Shelf ${n}` })
+  await api(page, 'POST', '/pages', { spaceId, parentId: shelf.id, title: `Book ${n}` })
+  await page.evaluate(() => localStorage.removeItem('athena.expanded'))
+  await page.goto(`/p/${start.path}`)
+
+  const parent = page.locator('.tree-link', { hasText: `Shelf ${n}` })
+  const child = page.locator('.tree-link', { hasText: `Book ${n}` })
+  await expect(parent).toBeVisible()
+  await expect(child).toBeHidden()
+
+  await parent.click()
+  await expect(page).toHaveURL(new RegExp(`/p/${shelf.path}$`))
+  await expect(child).toBeVisible()
+
+  // The arrow collapses, and saving the open page does not undo that.
+  await page.getByRole('button', { name: `Collapse Shelf ${n}` }).click()
+  await expect(child).toBeHidden()
+  await expect(page).toHaveURL(new RegExp(`/p/${shelf.path}$`))
+  await page.getByLabel('Title').fill(`Shelf ${n} renamed`)
+  await page.locator('.tiptap').click()
+  await expect(page).toHaveURL(/renamed$/)
+  await expect(parent).toHaveText(`Shelf ${n} renamed`)
+  await expect(child).toBeHidden()
+
+  await parent.click()
+  await expect(child).toBeVisible()
+})
