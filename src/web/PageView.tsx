@@ -1,7 +1,8 @@
 /**
- * One page, editable in place: title, text, outline, save status and the page menu. In a space
- * you can only read, the same page without anything that would change it: the editor is
- * read-only, the title is text, nothing is ever saved and the menu offers only what reads.
+ * One page, editable in place: title, text, outline, save status, your width for it and the page
+ * menu. In a space you can only read, the same page without anything that would change it: the
+ * editor is read-only, the title is text, nothing is ever saved and the menu offers only what reads.
+ * Your width is yours, so readers have the button too.
  */
 
 import { useEffect, useReducer, useRef, useState } from 'react'
@@ -15,6 +16,7 @@ import { Outline } from './Outline.tsx'
 import { Link, navigate, pageHref } from './router.tsx'
 import { clearDraft, type Draft, PageSaver, readDraft, type SaveStatus } from './saver.ts'
 import { confirm, copyText, fullTime, Menu, MenuItem, notify, timeAgo } from './ui.tsx'
+import { setPageWidth, usePageWidth } from './width.ts'
 import { freshPage, LAST_PATH_KEY, useWorkspace } from './workspace.ts'
 
 export function PageView({ page: initial, canWrite }: { page: Page; canWrite: boolean }) {
@@ -25,6 +27,7 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
   const [title, setTitle] = useState(initial.title)
   const [path, setPath] = useState(initial.path)
   const [moving, setMoving] = useState(false)
+  const width = usePageWidth(initial.id)
   const [draft, setDraft] = useState<Draft | null>(() => {
     // Text typed before you lost write access cannot be saved here any more.
     if (!canWrite) return null
@@ -185,6 +188,9 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
     }
   }
 
+  /** Your own width for this page: readers have one too. */
+  const toggleWidth = () => setPageWidth(initial.id, width === 'full' ? 'normal' : 'full')
+
   const copyMarkdown = () => copyText(serialize(editor.getJSON()), 'Copied as Markdown')
 
   const openView = async (view: 'history' | 'print') => {
@@ -231,6 +237,14 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
       run: copyMarkdown,
     },
     {
+      // Your width for this page, kept with your account. Settings has your default.
+      id: 'width',
+      group: 'This page',
+      title: width === 'full' ? 'Normal width' : 'Full width',
+      keywords: 'wide narrow layout column',
+      run: toggleWidth,
+    },
+    {
       id: 'move',
       group: 'This page',
       title: 'Move…',
@@ -266,6 +280,16 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
             Read only
           </span>
         )}
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Full width"
+          aria-pressed={width === 'full'}
+          title={width === 'full' ? 'Normal width for this page' : 'Full width for this page'}
+          onClick={toggleWidth}
+        >
+          <WidthIcon full={width === 'full'} />
+        </button>
         <Menu label="Page actions" button={<Dots />} align="right">
           {menu.map(command => (
             <MenuItem key={command.id} danger={command.danger} onSelect={command.run}>
@@ -274,7 +298,7 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
           ))}
         </Menu>
       </header>
-      <div className="page-body">
+      <div className="page-body" data-width={width}>
         <article className="page-column">
           {draft && (
             <div className="banner" role="alert">
@@ -378,6 +402,30 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
         />
       )}
     </div>
+  )
+}
+
+/** Arrows out to the edges for Full width, in from them for Normal width. */
+function WidthIcon({ full }: { full: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M1.5 3v10M14.5 3v10" />
+      {full ? (
+        <path d="M3.5 8H7M5 6l2 2-2 2M12.5 8H9M11 6 9 8l2 2" />
+      ) : (
+        <path d="M4 8h8M6 6 4 8l2 2M10 6l2 2-2 2" />
+      )}
+    </svg>
   )
 }
 

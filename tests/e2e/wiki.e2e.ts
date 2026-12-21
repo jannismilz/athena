@@ -185,3 +185,117 @@ test('a click on a page in the tree shows its subpages, and only the arrow hides
   await parent.click()
   await expect(child).toBeVisible()
 })
+
+test("Full width is each user's own for a page, beside the save status, and wins over their default", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const text = '## First\n\nSome text.\n\n## Second\n\nMore text.\n'
+  const other = await openNewPage(page, 'Width other', text)
+  const created = await openNewPage(page, 'Width test', text)
+  const body = page.locator('.page-body')
+  const column = page.locator('.page-column')
+  const outline = page.getByRole('navigation', { name: 'Outline' })
+  const button = page.locator('.page-bar').getByRole('button', { name: 'Full width' })
+  await expect(outline).toBeVisible()
+  const normal = (await column.boundingBox())!.width
+
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+  await expect(body).toHaveAttribute('data-width', 'full')
+  await expect.poll(async () => (await column.boundingBox())!.width).toBeGreaterThan(normal + 200)
+  await expect(outline).toBeVisible()
+  // The text ends where the outline's column begins.
+  const columnBox = (await column.boundingBox())!
+  expect(columnBox.x + columnBox.width).toBeLessThanOrEqual((await outline.boundingBox())!.x)
+  // Layout, not text: the page is not saved again.
+  await expect(page.locator('.page-bar .status')).toHaveText('Saved')
+
+  // Kept with your account: a reload, and another browser of yours, open it wide.
+  await page.reload()
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'full')
+  expect((await column.boundingBox())!.width).toBeGreaterThan(normal + 200)
+  const fresh = await page
+    .context()
+    .browser()!
+    .newContext({
+      storageState: await page.context().storageState(),
+    })
+  const elsewhere = await fresh.newPage()
+  await elsewhere.goto(`/p/${created.path}`)
+  await expect(elsewhere.locator('.page-body')).toHaveAttribute('data-width', 'full')
+  await fresh.close()
+
+  // Someone who only reads the space has a width of their own, and yours stays.
+  const reader = await api<{ id: number }>(page, 'POST', '/users', {
+    username: 'wren',
+    password: 'wren-password-1234567',
+    role: 'member',
+  })
+  const { spaceId } = await api<{ spaceId: number }>(page, 'GET', `/pages/${created.id}`)
+  await api<unknown>(page, 'PUT', `/spaces/${spaceId}/members/${reader.id}`, { level: 'read' })
+  const wrens = await page.context().browser()!.newContext()
+  const wren = await wrens.newPage()
+  await login(wren, { username: 'wren', password: 'wren-password-1234567' })
+  await wren.goto(`/p/${created.path}`)
+  await expect(wren.getByText('Read only', { exact: true })).toBeVisible()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
+  await wren.locator('.page-bar').getByRole('button', { name: 'Full width' }).click()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'full')
+  await wren.locator('.page-bar').getByRole('button', { name: 'Full width' }).click()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
+  await wren.reload()
+  await expect(wren.locator('.tiptap')).toBeVisible()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
+  await wrens.close()
+  await page.reload()
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'full')
+
+  // Only this page: the other one keeps the setting, Normal.
+  await page.goto(`/p/${other.path}`)
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'normal')
+  expect((await column.boundingBox())!.width).toBe(normal)
+
+  // The setting widens the pages without a width of their own, in every browser you use.
+  await page.goto('/settings')
+  const setting = page.getByRole('radiogroup', { name: 'Page width' })
+  await setting.getByRole('radio', { name: 'Full' }).click()
+  await page.goto(`/p/${other.path}`)
+  await expect(body).toHaveAttribute('data-width', 'full')
+  const another = await page
+    .context()
+    .browser()!
+    .newContext({
+      storageState: await page.context().storageState(),
+    })
+  const there = await another.newPage()
+  await there.goto('/settings')
+  await expect(
+    there.getByRole('radiogroup', { name: 'Page width' }).getByRole('radio', { name: 'Full' }),
+  ).toHaveAttribute('aria-checked', 'true')
+  await another.close()
+
+  // A page set to Normal stays normal under Full, from the menu too.
+  await page.goto(`/p/${created.path}`)
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await page.getByRole('button', { name: 'Page actions' }).click()
+  await page.getByRole('menuitem', { name: 'Normal width' }).click()
+  await expect(body).toHaveAttribute('data-width', 'normal')
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await page.reload()
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'normal')
+  expect((await column.boundingBox())!.width).toBe(normal)
+
+  // The default is the account's: the tests after this one start from Normal.
+  await page.goto('/settings')
+  await setting.getByRole('radio', { name: 'Normal' }).click()
+  await expect(setting.getByRole('radio', { name: 'Normal' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+})

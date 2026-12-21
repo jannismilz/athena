@@ -1775,9 +1775,18 @@ span.code-block-language {
   color: var(--text-3);
 }
 
+/* Full width: the text takes the left margin too. The outline keeps its column (its 210px and
+   the --space-7 before it). `data-width` is the page's own width, or else the reader's setting. */
+.page-body[data-width="full"] {
+  grid-template-columns: 0 minmax(0, 1fr) 258px;
+}
+
 @media (max-width: 1180px) {
   .page-body {
     grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--measure) + 28px)) minmax(0, 1fr);
+  }
+  .page-body[data-width="full"] {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
   }
   .page-aside {
     display: none;

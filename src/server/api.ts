@@ -24,6 +24,7 @@ import {
   setPassword,
   updateUser,
 } from './users.ts'
+import { getWidths, setDefaultWidth, setPageWidth } from './widths.ts'
 
 const id = (value: string): number => {
   const n = Number(value)
@@ -84,7 +85,17 @@ export function apiRoutes(services: Services): Hono<Env> {
 
   // ── Who you are ─────────────────────────────────────────────────────────
 
-  app.get('/session', c => c.json({ user: c.var.user }))
+  /** You, and the page width you read with. */
+  app.get('/session', async c =>
+    c.json({ user: c.var.user, widths: await getWidths(sql, c.var.user.id) }),
+  )
+
+  /** Your default page width, kept with your account. Answers with all your widths. */
+  app.put('/widths/default', async c => {
+    const { width } = await body(c.req.raw, z.object({ width: z.enum(['normal', 'full']) }))
+    await setDefaultWidth(sql, c.var.user.id, width)
+    return c.json(await getWidths(sql, c.var.user.id))
+  })
 
   /**
    * Asks for the current password, behind the login's rate limiter. The new
@@ -221,6 +232,20 @@ export function apiRoutes(services: Services): Hono<Env> {
     )
     const wiki = await wikiFor(c)
     return c.json(await wiki.savePage({ id: id(c.req.param('id')) }, change, actorOf(c.var.user)))
+  })
+
+  /**
+   * Your own width for a page you can read, `{ width: 'normal' | 'full' | null }`; null follows
+   * your default again. Answers with all your widths.
+   */
+  app.put('/pages/:id/width', async c => {
+    const { width } = await body(
+      c.req.raw,
+      z.object({ width: z.enum(['normal', 'full']).nullable() }),
+    )
+    const page = await (await wikiFor(c)).getPage(id(c.req.param('id')))
+    await setPageWidth(sql, c.var.user.id, page.id, width)
+    return c.json(await getWidths(sql, c.var.user.id))
   })
 
   app.post('/pages/:id/move', async c => {
