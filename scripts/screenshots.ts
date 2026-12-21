@@ -198,6 +198,15 @@ async function fill(page: Page): Promise<void> {
   const work = await api<{ id: number }>(page, 'POST', '/spaces', { name: 'Work' })
   const home = await api<{ id: number }>(page, 'POST', '/spaces', { name: 'Home' })
   await api(page, 'POST', '/spaces', { name: 'Private' })
+  // Work is shared, so the Members dialog has someone in it.
+  const names = await api<{ id: number; username: string }[]>(page, 'GET', '/users/names')
+  for (const [username, level] of [
+    ['anna', 'write'],
+    ['ben', 'read'],
+  ]) {
+    const user = names.find(n => n.username === username)!
+    await api(page, 'PUT', `/spaces/${work.id}/members/${user.id}`, { level })
+  }
   await seed(page, work.id, WORK)
   await seed(page, home.id, HOME)
 
@@ -333,6 +342,17 @@ const VIEWS: { name: string; open: (page: Page, width: number) => Promise<void> 
       await page.goto(`${BASE}/settings`)
       await page.getByRole('button', { name: 'Edit Cursor' }).click()
       await page.locator('dialog[open]').waitFor()
+    },
+  },
+  {
+    name: 'members',
+    open: async page => {
+      await page.goto(`${BASE}/p/work/infrastructure`)
+      await page.locator('.tiptap').waitFor()
+      await page.keyboard.press('Control+k')
+      await page.locator('.palette-input input').fill('>members')
+      await page.keyboard.press('Enter')
+      await page.locator('dialog[open]:not(.palette)').waitFor()
     },
   },
   {
