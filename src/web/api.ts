@@ -8,6 +8,7 @@ import type { ConnectedClient } from '../server/oauth.ts'
 import type {
   Page,
   PageSummary,
+  PageWidth,
   Resolved,
   TrashItem,
   Version,
@@ -30,6 +31,7 @@ export type {
   NamedToken,
   Page,
   PageSummary,
+  PageWidth,
   Resolved,
   Role,
   SearchHit,
@@ -159,6 +161,8 @@ export const api = {
     id: number,
     target: { spaceId?: number; parentId: number | null; position?: number },
   ) => request<Page>('POST', `/pages/${id}/move`, target),
+  setPageWidth: (id: number, width: PageWidth | null) =>
+    request<Page>('PUT', `/pages/${id}/width`, { width }),
   trashPage: (id: number) => request<{ trashed: number }>('DELETE', `/pages/${id}`),
 
   versions: (pageId: number) => get<VersionSummary[]>(`/pages/${pageId}/versions`),

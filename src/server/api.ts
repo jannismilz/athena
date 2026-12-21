@@ -223,6 +223,15 @@ export function apiRoutes(services: Services): Hono<Env> {
     return c.json(await wiki.savePage({ id: id(c.req.param('id')) }, change, actorOf(c.var.user)))
   })
 
+  /** `{ width: 'normal' | 'full' | null }`; null follows each reader's setting. */
+  app.put('/pages/:id/width', async c => {
+    const { width } = await body(
+      c.req.raw,
+      z.object({ width: z.enum(['normal', 'full']).nullable() }),
+    )
+    return c.json(await (await wikiFor(c)).setPageWidth({ id: id(c.req.param('id')) }, width))
+  })
+
   app.post('/pages/:id/move', async c => {
     const target = await body(
       c.req.raw,

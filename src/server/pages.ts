@@ -29,7 +29,16 @@ export type PageSummary = {
   updatedBy: string
 }
 
-export type Page = PageSummary & { markdown: string; createdAt: string; deletedAt: string | null }
+/** How wide a page's text is: the reading column, or all the room beside the outline. */
+export type PageWidth = 'normal' | 'full'
+
+export type Page = PageSummary & {
+  markdown: string
+  createdAt: string
+  deletedAt: string | null
+  /** The page's own width. `null` follows the reader's setting. */
+  width: PageWidth | null
+}
 
 export type VersionSummary = {
   id: number
@@ -242,6 +251,7 @@ export class PageService {
       markdown: row.markdown,
       createdAt: iso(row.created_at),
       deletedAt: row.deleted_at ? iso(row.deleted_at) : null,
+      width: row.width ?? null,
     }
   }
 
@@ -541,6 +551,18 @@ export class PageService {
       )
       if ((await this.pathOf(id, tx)) !== oldPath) await addAlias(tx, oldPath, { pageId: id })
     })
+    return this.getPage(id)
+  }
+
+  /**
+   * Set the page's own width, or `null` to follow each reader's setting. Layout, not text: the
+   * rev, the history and who changed the page last stay as they were.
+   */
+  async setPageWidth(id: number, width: PageWidth | null): Promise<Page> {
+    const updated = await this.sql`
+      UPDATE pages SET width = ${width} WHERE id = ${id} AND deleted_at IS NULL RETURNING id
+    `
+    if (!updated.length) throw new NotFoundError(`No page with id ${id}.`)
     return this.getPage(id)
   }
 

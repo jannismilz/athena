@@ -482,6 +482,13 @@ describe('space access', () => {
       ben: 403,
       cara: 404,
     },
+    'PUT /api/pages/:id/width': {
+      run: async n =>
+        as(n, 'PUT', `/api/pages/${(await pageInOpen()).id}/width`, { width: 'full' }),
+      anna: 200,
+      ben: 403,
+      cara: 404,
+    },
     'POST /api/pages/:id/move': {
       run: async n =>
         as(n, 'POST', `/api/pages/${(await pageInOpen()).id}/move`, {

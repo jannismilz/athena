@@ -317,10 +317,11 @@ The details, for when you run Athena for real.
   the PDF. The page stores only the marker `[TOC]` on a line of its own, so
   renaming a heading changes nothing else in the history. Write `\[TOC]` for
   the literal text.
-- **Page width.** A page's text is a reading column by default. *Full width*
-  in the page menu, the palette or **Settings → Page width** lets it use the
-  whole screen beside the outline, on every page. Like the theme, it is kept
-  per browser.
+- **Page width.** A page's text is a reading column by default.
+  **Settings → Page width** can widen it to the whole screen beside the
+  outline; like the theme, that is kept per browser. The button beside a
+  page's save status, also *Full width* in the page menu and the palette,
+  gives one page a width of its own, for everyone who opens it.
 - **Saving** is automatic, one second after you stop typing and every five
   seconds while you type. Unsaved text also stays in the browser until it is
   saved.

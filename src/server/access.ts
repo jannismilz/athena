@@ -19,6 +19,7 @@ import {
   type Page,
   type PageService,
   type PageSummary,
+  type PageWidth,
   type Resolved,
   type Space,
   type TrashItem,
@@ -323,6 +324,12 @@ export class GuardedWiki {
     const spaceId = target.spaceId ?? current.spaceId
     await this.requireWrite(spaceId)
     return this.pages.movePage(current.id, { spaceId, parentId: null, position })
+  }
+
+  /** The page's layout is part of writing it. */
+  async setPageWidth(page: PageRef, width: PageWidth | null): Promise<Page> {
+    const current = await this.writablePage(page.id)
+    return this.pages.setPageWidth(current.id, width)
   }
 
   /** Deleting is part of writing. */

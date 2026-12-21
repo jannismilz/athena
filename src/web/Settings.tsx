@@ -60,6 +60,10 @@ export function Settings() {
             </button>
           ))}
         </div>
+        <p className="small">
+          For pages without a width of their own. The button beside a page's save status gives it
+          one, for everyone who opens it.
+        </p>
       </section>
 
       <AiAccess />

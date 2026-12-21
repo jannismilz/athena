@@ -1,12 +1,13 @@
 /**
- * How wide a page's text is: the reading column, or all the room there is. Kept in localStorage
- * and mirrored to `data-width` on the root element, which the stylesheet reads; public/theme.js
- * applies it before the first paint.
+ * The reader's page width: how wide a page's text is when the page has no width of its own.
+ * Kept in localStorage and mirrored to `data-width` on the root element, so every view that
+ * shows it hears of a change. A page's own width (`Page.width`) wins over it.
  */
 
 import { useSyncExternalStore } from 'react'
+import type { PageWidth } from './api.ts'
 
-export type Width = 'normal' | 'full'
+export type Width = PageWidth
 const WIDTH_KEY = 'athena.width'
 
 export function currentWidth(): Width {

@@ -1,12 +1,12 @@
 /**
- * One page, editable in place: title, text, outline, save status and the page menu. In a space
- * you can only read, the same page without anything that would change it: the editor is
- * read-only, the title is text, nothing is ever saved and the menu offers only what reads.
+ * One page, editable in place: title, text, outline, save status, the page's width and the page
+ * menu. In a space you can only read, the same page without anything that would change it: the
+ * editor is read-only, the title is text, nothing is ever saved and the menu offers only what reads.
  */
 
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { parse, serialize } from '../shared/markdown.ts'
-import { api, errorText, type Page, type PageSummary } from './api.ts'
+import { api, errorText, type Page, type PageSummary, type PageWidth } from './api.ts'
 import { type Command, usePageCommands } from './commands.ts'
 import { PageEditor, usePageEditor } from './Editor.tsx'
 import { downloadText, markdownFile } from './export.ts'
@@ -15,7 +15,7 @@ import { Outline } from './Outline.tsx'
 import { Link, navigate, pageHref } from './router.tsx'
 import { clearDraft, type Draft, PageSaver, readDraft, type SaveStatus } from './saver.ts'
 import { confirm, copyText, fullTime, Menu, MenuItem, notify, timeAgo } from './ui.tsx'
-import { setWidth, useWidth } from './width.ts'
+import { useWidth } from './width.ts'
 import { freshPage, LAST_PATH_KEY, useWorkspace } from './workspace.ts'
 
 export function PageView({ page: initial, canWrite }: { page: Page; canWrite: boolean }) {
@@ -26,7 +26,11 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
   const [title, setTitle] = useState(initial.title)
   const [path, setPath] = useState(initial.path)
   const [moving, setMoving] = useState(false)
-  const width = useWidth()
+  // The page's own width wins over the reader's setting.
+  const [ownWidth, setOwnWidth] = useState<PageWidth | null>(initial.width)
+  const readerWidth = useWidth()
+  const width = ownWidth ?? readerWidth
+  const widthSeq = useRef(0)
   const [draft, setDraft] = useState<Draft | null>(() => {
     // Text typed before you lost write access cannot be saved here any more.
     if (!canWrite) return null
@@ -80,6 +84,7 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
           if (editor.isDestroyed) return
           editor.commands.setContent(parse(page.markdown), { emitUpdate: false })
           setTitle(page.title)
+          setOwnWidth(page.width)
           slugTitle.current = page.title
           workspaceRef.current.patchPage(page)
           follow(page)
@@ -187,6 +192,20 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
     }
   }
 
+  /** Shown at once; a failed save puts the width back. Only the latest click's answer counts. */
+  const toggleWidth = async () => {
+    const before = ownWidth
+    const seq = ++widthSeq.current
+    setOwnWidth(width === 'full' ? 'normal' : 'full')
+    try {
+      const page = await api.setPageWidth(initial.id, width === 'full' ? 'normal' : 'full')
+      if (mounted.current && seq === widthSeq.current) setOwnWidth(page.width)
+    } catch (error) {
+      if (mounted.current && seq === widthSeq.current) setOwnWidth(before)
+      notify(errorText(error), { error: true })
+    }
+  }
+
   const copyMarkdown = () => copyText(serialize(editor.getJSON()), 'Copied as Markdown')
 
   const openView = async (view: 'history' | 'print') => {
@@ -233,12 +252,13 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
       run: copyMarkdown,
     },
     {
-      // The global setting, not this page's own: every page follows it.
+      // This page's own width, for everyone who opens it. Settings has the default.
       id: 'width',
       group: 'This page',
       title: width === 'full' ? 'Normal width' : 'Full width',
       keywords: 'wide narrow layout column',
-      run: () => setWidth(width === 'full' ? 'normal' : 'full'),
+      writes: true,
+      run: toggleWidth,
     },
     {
       id: 'move',
@@ -267,7 +287,19 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
       <header className="page-bar">
         <Breadcrumbs pages={workspace.pages} pageId={initial.id} path={path} title={title} />
         {canWrite ? (
-          <StatusBadge status={saver.status} error={saver.error} page={saver.page} />
+          <>
+            <StatusBadge status={saver.status} error={saver.error} page={saver.page} />
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Full width"
+              aria-pressed={width === 'full'}
+              title={width === 'full' ? 'Normal width for this page' : 'Full width for this page'}
+              onClick={toggleWidth}
+            >
+              <WidthIcon full={width === 'full'} />
+            </button>
+          </>
         ) : (
           <span
             className="status status-read-only"
@@ -284,7 +316,7 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
           ))}
         </Menu>
       </header>
-      <div className="page-body">
+      <div className="page-body" data-width={width}>
         <article className="page-column">
           {draft && (
             <div className="banner" role="alert">
@@ -388,6 +420,30 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
         />
       )}
     </div>
+  )
+}
+
+/** Arrows out to the edges for Full width, in from them for Normal width. */
+function WidthIcon({ full }: { full: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M1.5 3v10M14.5 3v10" />
+      {full ? (
+        <path d="M3.5 8H7M5 6l2 2-2 2M12.5 8H9M11 6 9 8l2 2" />
+      ) : (
+        <path d="M4 8h8M6 6 4 8l2 2M10 6l2 2-2 2" />
+      )}
+    </svg>
   )
 }
 

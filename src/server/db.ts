@@ -234,6 +234,11 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
     name: '005_login_failure_account',
     sql: `ALTER TABLE login_failures ADD COLUMN account text NOT NULL DEFAULT '';`,
   },
+  {
+    // A page's own width, the same for everyone who opens it. NULL follows each reader's setting.
+    name: '006_page_width',
+    sql: `ALTER TABLE pages ADD COLUMN width text CHECK (width IN ('normal', 'full'));`,
+  },
 ]
 
 /** Arbitrary but fixed: identifies Athena's migration lock within Postgres. */

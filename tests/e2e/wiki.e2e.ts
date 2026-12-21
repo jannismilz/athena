@@ -186,48 +186,70 @@ test('a click on a page in the tree shows its subpages, and only the arrow hides
   await expect(child).toBeVisible()
 })
 
-test('Full width widens every page beside the outline, from the menu and from the settings', async ({
+test('Full width is kept on the page, beside the save status, and wins over the setting', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const created = await openNewPage(
-    page,
-    'Width test',
-    '## First\n\nSome text.\n\n## Second\n\nMore text.\n',
-  )
+  const text = '## First\n\nSome text.\n\n## Second\n\nMore text.\n'
+  const other = await openNewPage(page, 'Width other', text)
+  const created = await openNewPage(page, 'Width test', text)
+  const body = page.locator('.page-body')
   const column = page.locator('.page-column')
   const outline = page.getByRole('navigation', { name: 'Outline' })
+  const button = page.locator('.page-bar').getByRole('button', { name: 'Full width' })
   await expect(outline).toBeVisible()
   const normal = (await column.boundingBox())!.width
 
-  await page.getByRole('button', { name: 'Page actions' }).click()
-  await page.getByRole('menuitem', { name: 'Full width' }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-width', 'full')
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+  await expect(body).toHaveAttribute('data-width', 'full')
   await expect.poll(async () => (await column.boundingBox())!.width).toBeGreaterThan(normal + 200)
   await expect(outline).toBeVisible()
   // The text ends where the outline's column begins.
   const columnBox = (await column.boundingBox())!
   expect(columnBox.x + columnBox.width).toBeLessThanOrEqual((await outline.boundingBox())!.x)
+  // Layout, not text: the page is not saved again.
+  await expect(page.locator('.page-bar .status')).toHaveText('Saved')
 
+  // Kept on the server: a reload, and another browser, open it wide.
   await page.reload()
-  await expect(page.locator('html')).toHaveAttribute('data-width', 'full')
   await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'full')
   expect((await column.boundingBox())!.width).toBeGreaterThan(normal + 200)
-  await page.getByRole('button', { name: 'Page actions' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Normal width' })).toBeVisible()
-  await page.keyboard.press('Escape')
+  const fresh = await page
+    .context()
+    .browser()!
+    .newContext({
+      storageState: await page.context().storageState(),
+    })
+  const elsewhere = await fresh.newPage()
+  await elsewhere.goto(`/p/${created.path}`)
+  await expect(elsewhere.locator('.page-body')).toHaveAttribute('data-width', 'full')
+  await fresh.close()
 
+  // Only this page: the other one keeps the setting, Normal.
+  await page.goto(`/p/${other.path}`)
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'normal')
+  expect((await column.boundingBox())!.width).toBe(normal)
+
+  // The setting widens the pages without a width of their own.
   await page.goto('/settings')
   const setting = page.getByRole('radiogroup', { name: 'Page width' })
-  await expect(setting.getByRole('radio', { name: 'Full' })).toHaveAttribute('aria-checked', 'true')
-  await setting.getByRole('radio', { name: 'Normal' }).click()
-  await expect(setting.getByRole('radio', { name: 'Normal' })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  )
+  await setting.getByRole('radio', { name: 'Full' }).click()
+  await page.goto(`/p/${other.path}`)
+  await expect(body).toHaveAttribute('data-width', 'full')
 
+  // A page set to Normal stays normal under Full, from the menu too.
   await page.goto(`/p/${created.path}`)
   await expect(page.locator('.tiptap')).toBeVisible()
-  await expect(page.locator('html')).toHaveAttribute('data-width', 'normal')
+  await page.getByRole('button', { name: 'Page actions' }).click()
+  await page.getByRole('menuitem', { name: 'Normal width' }).click()
+  await expect(body).toHaveAttribute('data-width', 'normal')
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await page.reload()
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'normal')
   expect((await column.boundingBox())!.width).toBe(normal)
 })
