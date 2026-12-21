@@ -229,6 +229,11 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
         DEFAULT '{"default":"write","spaces":{}}'::jsonb;
     `,
   },
+  {
+    // Who a failed login was for, so a successful login forgives only one's own failures.
+    name: '005_login_failure_account',
+    sql: `ALTER TABLE login_failures ADD COLUMN account text NOT NULL DEFAULT '';`,
+  },
 ]
 
 /** Arbitrary but fixed: identifies Athena's migration lock within Postgres. */

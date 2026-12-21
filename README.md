@@ -526,12 +526,13 @@ Three values are required. The rest is optional and not in `.env.example`; add a
   live in Postgres, so a restart does not reset them. They count per address, not per user, so
   nobody can lock a colleague out by guessing their name. Asking for your current password
   before a new one counts the same way.
-- The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything else on the edge
-  network could reach the wiki directly and forge it, so keep that network to the proxy where
-  you can.
+- The rate limiter trusts `X-Forwarded-For` as written by your proxy. Anything else on the
+  proxy's network could reach the wiki directly and forge it. Logging in forgives only your own failed
+  attempts, not the ones the same address made for another name.
 - Sessions are signed `HttpOnly` cookies that last 30 days. Each user's signing key depends on
   their password, so a new password ends that user's other sessions, and deleting a user ends
-  theirs at once. A restart ends none.
+  theirs at once. A restart ends none. A new password does not end the user's AI logins:
+  after a password someone else knew, check **Settings → AI access** too.
 - An admin who is locked out gets a new password on the server, printed once:
   `docker compose exec wiki bun run reset-password admin`, or `bun run reset-password <username>`
   with `DATABASE_URL` set outside Docker.

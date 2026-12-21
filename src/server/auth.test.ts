@@ -120,6 +120,16 @@ describe('rate limiter', () => {
     expect(left?.n).toBe(0)
   })
 
+  test('logging in as yourself does not forgive guesses at someone else', async () => {
+    await sql`DELETE FROM login_failures`
+    const ip = '203.0.113.9'
+    let now = Date.parse('2026-02-01T00:00:00Z')
+    for (let i = 0; i < 4; i++) await auth.attempt(ip, 'anna', 'wrong', now++)
+    expect((await auth.attempt(ip, 'ben', PASSWORD, now++)).ok).toBe(true)
+    expect((await auth.attempt(ip, 'anna', 'wrong', now++)).ok).toBe(false)
+    expect(await auth.attempt(ip, 'anna', PASSWORD, now + 1000)).toMatchObject({ ok: false })
+  })
+
   test('parallel guesses are counted one by one', async () => {
     const ip = '203.0.113.9'
     const now = Date.parse('2026-04-01T00:00:00Z')

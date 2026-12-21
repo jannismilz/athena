@@ -144,7 +144,7 @@ export class Auth {
    * per username: otherwise anyone could lock a colleague out by guessing.
    */
   attempt(ip: string, username: string, password: string, now?: number): Promise<AttemptResult> {
-    return this.limited(ip, now ?? Date.now(), async () => {
+    return this.limited(ip, now ?? Date.now(), username.trim().toLowerCase(), async () => {
       const user = await this.verify({ username }, password)
       if (user) await this.sql`UPDATE users SET last_login_at = now() WHERE id = ${user.id}`
       return user
@@ -153,7 +153,9 @@ export class Auth {
 
   /** A logged-in user's password, asked again before changing it. Behind the same limiter. */
   confirm(ip: string, userId: number, password: string, now?: number): Promise<AttemptResult> {
-    return this.limited(ip, now ?? Date.now(), () => this.verify({ id: userId }, password))
+    return this.limited(ip, now ?? Date.now(), `#${userId}`, () =>
+      this.verify({ id: userId }, password),
+    )
   }
 
   /** A wrong username and a wrong password take the same time: both verify a hash. */
@@ -169,9 +171,10 @@ export class Auth {
   private limited(
     ip: string,
     now: number,
+    account: string,
     verify: () => Promise<UserRecord | null>,
   ): Promise<AttemptResult> {
-    const run = this.queue.then(() => this.check(ip, now, verify))
+    const run = this.queue.then(() => this.check(ip, now, account, verify))
     this.queue = run.catch(() => {})
     return run
   }
@@ -179,6 +182,7 @@ export class Auth {
   private async check(
     ip: string,
     now: number,
+    account: string,
     verify: () => Promise<UserRecord | null>,
   ): Promise<AttemptResult> {
     const [counts] = await this.sql`
@@ -202,10 +206,17 @@ export class Auth {
 
     const user = await verify()
     if (user) {
-      await this.sql`DELETE FROM login_failures WHERE ip = ${ip}`
+      // Only this user's own typos are forgiven. Logging in as yourself must not clear what
+      // the address ran up guessing at someone else.
+      await this.sql`
+        DELETE FROM login_failures
+        WHERE ip = ${ip} AND account IN (${user.username.toLowerCase()}, ${`#${user.id}`})
+      `
       return { ok: true, user }
     }
-    await this.sql`INSERT INTO login_failures (ip, ts) VALUES (${ip}, ${new Date(now)})`
+    await this.sql`
+      INSERT INTO login_failures (ip, account, ts) VALUES (${ip}, ${account}, ${new Date(now)})
+    `
     await this.sql`DELETE FROM login_failures WHERE ts < ${new Date(now - 2 * MAX_LOCK_MS)}`
     return { ok: false, retryAfter: null }
   }
