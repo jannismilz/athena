@@ -191,6 +191,15 @@ test('the first admin is optional in the configuration', () => {
   expect(minimal.ADMIN_PASSWORD).toBeUndefined()
 })
 
+test('without TRUST_PROXY, https means one proxy and http means none', () => {
+  const at = (url: string, more = {}) =>
+    loadConfig({ PUBLIC_URL: url, DATABASE_URL: 'postgres://x', ...more }).TRUST_PROXY
+  expect(at('https://wiki.example.com')).toBe(1)
+  expect(at('http://localhost:3000')).toBe(0)
+  expect(at('https://wiki.example.com', { TRUST_PROXY: '2' })).toBe(2)
+  expect(at('https://wiki.example.com', { TRUST_PROXY: '0' })).toBe(0)
+})
+
 test('/api/session answers who is logged in', async () => {
   const response = await app.request('/api/session', { headers: { cookie } })
   expect(await response.json()).toEqual({

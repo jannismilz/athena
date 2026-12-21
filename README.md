@@ -154,27 +154,27 @@ leave the server.
 You need Docker and about ten minutes. Claude.ai also needs a domain with TLS to reach it.
 
 ```bash
-git clone https://github.com/jannismilz/athena.git
+git clone -b v2 https://github.com/jannismilz/athena.git
 cd athena
-git checkout v2
 cp .env.example .env
 $EDITOR .env          # PUBLIC_URL, ADMIN_PASSWORD (12+ characters), POSTGRES_PASSWORD
 docker compose up -d
 ```
 
 1. **Fill in three values.** `PUBLIC_URL`, `ADMIN_PASSWORD` with 12 characters or more, and
-   `POSTGRES_PASSWORD`. The first start creates an admin named `admin`, or `ADMIN_USERNAME`
-   if you set it. After that both values are ignored, and you can remove them from `.env`.
+   `POSTGRES_PASSWORD`. Everything else has a default.
 2. **Bring the stack up.** Three containers start: the wiki, the embedding model and Postgres.
    On first start TEI downloads the model, a few hundred MB. Saving and keyword search work
    right away, and search by meaning starts once the model is loaded.
 3. **Log in and create a space.** Open `PUBLIC_URL`, log in as `admin` with `ADMIN_PASSWORD`
-   and write your first page. Change the password under **Settings → Session**. Accounts for
-   other people are made under **Users**, see [Day to day](#day-to-day).
+   and write your first page. Change the password under **Settings → Session**; the one in
+   `.env` is only read on the first start. Accounts for other people are made under **Users**,
+   see [Day to day](#day-to-day).
 4. **Connect your assistant.** See the next section.
 
-No container publishes a port. To try it locally, add a temporary mapping to the `wiki`
-service and set `PUBLIC_URL=http://localhost:3000` and `TRUST_PROXY=0`:
+No container publishes a port: the wiki is reached through a [reverse proxy](#2-reverse-proxy).
+To try it on your own machine, set `PUBLIC_URL=http://localhost:3000` and add a mapping to the
+`wiki` service in `docker-compose.yml`:
 
 ```yaml
     ports: ['127.0.0.1:3000:3000']
@@ -185,9 +185,9 @@ service and set `PUBLIC_URL=http://localhost:3000` and `TRUST_PROXY=0`:
 > into it.
 
 > [!NOTE]
-> **v2 starts empty.** Nothing migrates from v1, the Wiki.js version on `main`. v2 runs as the
-> compose project `athena-v2` with its own Docker volumes, so it can run next to v1 while you try
-> it.
+> **Coming from v1?** Nothing migrates from the Wiki.js version; this one starts empty. On
+> Dokploy, deploy it as a new app and the old one stays untouched. With plain Docker Compose
+> both are the project `athena`, so stop v1 first.
 
 For a real server, see [Deploy to a server](#deploy-to-a-server).
 
@@ -415,26 +415,25 @@ CPU included.
 
 #### 1. Start it
 
-```bash
-git clone -b v2 https://github.com/jannismilz/athena.git
-cd athena
-cp .env.example .env
-chmod 600 .env
-$EDITOR .env
-docker compose up -d --build
-```
+Follow [Install](#install) with your domain as `PUBLIC_URL`, and keep the secrets to yourself:
+`chmod 600 .env`.
 
-The database and the embedding model live in two Docker volumes, `athena-v2_postgres` and
-`athena-v2_tei`. The checkout holds no data, so you can delete it and clone it again.
+The database and the embedding model live in two Docker volumes, `athena_postgres` and
+`athena_tei` (on Dokploy they start with the app's name instead). The checkout holds no data, so you can delete it and clone it again.
 `docker compose down` keeps the volumes. `docker compose down -v` deletes them, and with them
 every page.
 
 #### 2. Reverse proxy
 
-Route your domain to `wiki:3000` on the `athena-v2-edge` network. Only the
-`wiki` container joins it, so the proxy cannot reach Postgres. Forward
-`X-Forwarded-For`, because the login rate limiter counts per address, and don't
-buffer `/mcp` responses.
+The proxy does TLS and forwards your domain to the `wiki` service on port `3000`.
+
+**Dokploy.** Create a Docker Compose app from this repository, put the three values under
+*Environment*, and add your domain under *Domains* with service `wiki` and port `3000`. Dokploy
+connects its proxy by itself and names the containers and volumes after the app, so the compose
+file needs no change and a second install never touches the first.
+
+**A proxy of your own.** Connect its container to the network `athena_default`
+(`docker network connect athena_default <proxy>`) and forward to `http://wiki:3000`.
 
 <details>
 <summary><b>nginx</b></summary>
@@ -461,19 +460,9 @@ server {
 
 </details>
 
-<details>
-<summary><b>Dokploy, CapRover or another PaaS</b></summary>
-
-Set these in `.env`:
-
-```bash
-ATHENA_EDGE_NETWORK=dokploy-network
-ATHENA_EDGE_EXTERNAL=true
-```
-
-Then add your domain in the platform UI, pointing at service `wiki`, port `3000`.
-
-</details>
+The login rate limiter counts per address and takes it from `X-Forwarded-For`, which every
+common proxy sets. With an `https` address Athena expects exactly one proxy. Behind two, such
+as a CDN in front of your own, set `TRUST_PROXY=2`.
 
 #### 3. Check it
 
@@ -486,8 +475,8 @@ Log in, create a page, connect your AI and ask it to find that page.
 
 ### Backups
 
-**Athena v2 makes no backups by itself. Set them up before you put real content
-into it.** v1's hourly backup container does not carry over.
+**Athena makes no backups by itself. Set them up before you put real content
+into it.**
 
 Everything lives in one Postgres database: pages, history, uploads, logins, the
 search index and the statistics. One dump covers it:
@@ -510,20 +499,17 @@ with the dump; if you skip it, the indexer rebuilds it.
 
 ### Configuration
 
+Three values are required. The rest is optional and not in `.env.example`; add a line to
+`.env` to change one.
+
 | Variable | Default | |
 |---|---|---|
-| `PUBLIC_URL` | required | The one address Athena is served at, no path |
-| `ADMIN_USERNAME` | `admin` | The first admin. Read only on the first start, while there is no user |
-| `ADMIN_PASSWORD` | | Their password, 12 characters or more. Required on the first start, ignored after it |
-| `POSTGRES_PASSWORD` | required | Used only inside the compose network. Use hex |
-| `TRUST_PROXY` | `1` | Reverse proxies in front. `0` without one |
-| `EMBEDDINGS_PROVIDER` | `tei` | `tei` or `openai` |
-| `EMBEDDINGS_URL` | `http://tei:80` | |
-| `EMBEDDINGS_MODEL` | `intfloat/multilingual-e5-small` | |
-| `EMBEDDINGS_API_KEY` | | For hosted OpenAI-compatible endpoints |
-| `ATHENA_EDGE_NETWORK` | `athena-v2-edge` | The network your proxy joins |
-| `ATHENA_EDGE_EXTERNAL` | `false` | `true` when the platform owns that network |
-| `TZ` | `UTC` | |
+| `PUBLIC_URL` | required | The address you open Athena at, no path |
+| `ADMIN_PASSWORD` | required once | Password of the first admin, 12 characters or more. Only read on the first start |
+| `POSTGRES_PASSWORD` | required | Used only between the containers. Use hex |
+| `ADMIN_USERNAME` | `admin` | Name of the first admin. Only read on the first start |
+| `TRUST_PROXY` | `1` with https, else `0` | Reverse proxies in front |
+| `TZ` | `UTC` | Decides the month `save_conversation` files under |
 
 ### Security
 
@@ -632,7 +618,7 @@ for the browser app while you work on it:
 ```bash
 bun run build
 DATABASE_URL=postgres://athena:test@127.0.0.1:55432/athena_dev \
-PUBLIC_URL=http://localhost:3000 TRUST_PROXY=0 \
+PUBLIC_URL=http://localhost:3000 \
 ADMIN_PASSWORD=dev-password-0123 bun run dev
 bun run dev:web       # Vite on :5173, proxies the server routes to :3000
 ```

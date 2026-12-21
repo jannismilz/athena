@@ -1,16 +1,14 @@
-# Athena v2: three containers.
+# Athena: the wiki, the embedding model and Postgres.
 #
-#   cp .env.example .env   # fill in every CHANGE_ME
+#   cp .env.example .env   # three values
 #   docker compose up -d
 #
-# No container publishes a port. A reverse proxy joins the edge network and
-# forwards your domain to wiki:3000. Only Postgres holds state, apart from the
-# embedding model TEI downloads on first start. Both live in Docker volumes.
-#
-# The project is named athena-v2, so its containers and volumes do not collide
-# with v1's. There is no backup container: see "Backups" in the README.
+# No container publishes a port. A reverse proxy forwards your domain to
+# wiki:3000; on Dokploy, add the domain to the service "wiki" and nothing else.
+# Postgres and TEI are reachable only from the wiki. All state is in Postgres, apart from the model TEI downloads on first start. Both live
+# in Docker volumes. There is no backup container: see "Backups" in the README.
 
-name: athena-v2
+name: athena
 
 services:
   postgres:
@@ -29,23 +27,19 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
-    networks: [athena]
 
-  # Text Embeddings Inference runs the search model on CPU. This image is
-  # amd64 only; on an ARM host use an OpenAI-compatible endpoint instead (see
-  # the README) and remove this service.
+  # Text Embeddings Inference runs the search model on CPU. The image is amd64;
+  # an ARM host runs it emulated, which is slower.
   tei:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
     platform: linux/amd64
     restart: unless-stopped
-    command: ['--model-id', '${EMBEDDINGS_MODEL:-intfloat/multilingual-e5-small}', '--port', '80']
+    command: ['--model-id', 'intfloat/multilingual-e5-small', '--port', '80']
     volumes:
       - tei:/data
-    networks: [athena]
 
   wiki:
     build: .
-    image: athena-v2
     restart: unless-stopped
     depends_on:
       postgres:
@@ -57,33 +51,16 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       DATABASE_URL: postgres://athena:${POSTGRES_PASSWORD}@postgres:5432/athena
-      EMBEDDINGS_URL: ${EMBEDDINGS_URL:-http://tei:80}
-      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-intfloat/multilingual-e5-small}
-      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-tei}
-      EMBEDDINGS_API_KEY: ${EMBEDDINGS_API_KEY:-}
-      TRUST_PROXY: ${TRUST_PROXY:-1}
+      TRUST_PROXY: ${TRUST_PROXY:-}
     healthcheck:
       test: ['CMD', 'bun', '-e', 'const r = await fetch("http://127.0.0.1:3000/health"); if (!r.ok) process.exit(1)']
       interval: 15s
       timeout: 5s
       retries: 10
       start_period: 30s
-    networks: [athena, edge]
 
 volumes:
   # The database: pages, history, uploads, logins and the search index.
   postgres:
-  # The embedding model. Docker downloads it again if this volume is gone.
+  # The embedding model. TEI downloads it again if this volume is gone.
   tei:
-
-networks:
-  # Internal: Postgres and TEI are only reachable from here.
-  athena:
-
-  # What the reverse proxy joins. Only the wiki is on it. On a platform with
-  # its own proxy network (Dokploy, CapRover), point at that one:
-  #   ATHENA_EDGE_NETWORK=dokploy-network
-  #   ATHENA_EDGE_EXTERNAL=true
-  edge:
-    name: ${ATHENA_EDGE_NETWORK:-athena-v2-edge}
-    external: ${ATHENA_EDGE_EXTERNAL:-false}

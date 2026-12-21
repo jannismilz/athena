@@ -1,4 +1,4 @@
-# Athena v2: one image that serves the wiki, API, MCP server, indexer and statistics.
+# Athena: one image that serves the wiki, API, MCP server, indexer and statistics.
 
 FROM oven/bun:1.4-alpine AS deps
 WORKDIR /app
