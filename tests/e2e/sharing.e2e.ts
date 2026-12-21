@@ -122,7 +122,7 @@ test('ben can read the page but has nothing that writes', async () => {
   await expect(menu.getByRole('menuitem', { name: `Leave “${spaceName}”…` })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: /^Rename/ })).toHaveCount(0)
   await expect(menu.getByRole('menuitem', { name: /^Delete/ })).toHaveCount(0)
-  await menu.getByRole('menuitem', { name: 'Members…' }).click()
+  await menu.getByRole('menuitem', { name: 'Members', exact: true }).click()
   // For a member the dialog is a plain list.
   const dialog = members(ben)
   await expect(dialog.getByRole('listitem').filter({ hasText: 'ben' })).toContainText('Read')
@@ -150,7 +150,7 @@ test('ben can read the page but has nothing that writes', async () => {
 
 test('anna lets ben write, and the history names both', async () => {
   await anna.goto(`/p/${pagePath}`)
-  await (await spaceMenu(anna)).getByRole('menuitem', { name: 'Members…' }).click()
+  await (await spaceMenu(anna)).getByRole('menuitem', { name: 'Members', exact: true }).click()
   const dialog = members(anna)
   await dialog.getByRole('combobox', { name: 'Level of ben' }).selectOption('write')
   await expect(dialog.getByRole('combobox', { name: 'Level of ben' })).toHaveValue('write')
@@ -197,7 +197,7 @@ test('anna hands the space over to ben', async () => {
   await api<unknown>(anna, 'PUT', `/spaces/${space.id}/members/${benId}`, { level: 'read' })
 
   await anna.goto(`/p/${pagePath}`)
-  await (await spaceMenu(anna)).getByRole('menuitem', { name: 'Members…' }).click()
+  await (await spaceMenu(anna)).getByRole('menuitem', { name: 'Members', exact: true }).click()
   const dialog = members(anna)
   await dialog.getByRole('button', { name: 'Make ben the owner' }).click()
   const ask = anna.getByRole('dialog', { name: 'Make ben the owner?' })
