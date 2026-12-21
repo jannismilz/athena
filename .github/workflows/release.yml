@@ -1,7 +1,8 @@
 name: release
 
-# A tag such as v2.0.0 publishes ghcr.io/jannismilz/athena. A release made in the
-# GitHub UI creates its tag, so it starts this run too.
+# A tag such as v2.0.0 publishes ghcr.io/jannismilz/athena, then writes 2.0.0 into
+# package.json on the default branch. A release made in the GitHub UI creates its
+# tag, so it starts this run too.
 on:
   push:
     tags: ['v*.*.*']
@@ -26,13 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: the tag must match package.json
+      # The tagged commit still carries the version of the release before it. The image
+      # gets the tag's version; the job "version" below commits the same change.
+      - name: write the tag's version into package.json
         run: |
-          version="$(jq -r .version package.json)"
-          test "v$version" = "$GITHUB_REF_NAME" || {
-            echo "::error::tag $GITHUB_REF_NAME, but package.json says $version"
-            exit 1
-          }
+          version="${GITHUB_REF_NAME#v}"
+          sed -i -E "s/^(  \"version\": )\"[^\"]*\"/\1\"$version\"/" package.json
+          test "$(jq -r .version package.json)" = "$version"
 
       # The browser app builds natively; only the production install and apk run emulated.
       - uses: docker/setup-qemu-action@v4
@@ -68,3 +69,37 @@ jobs:
           # Reads the cache the image job in ci.yml wrote for amd64.
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Commits the released version to the default branch, so nobody sets it by hand.
+  # A prerelease is left out, and so is a tag below the version already there,
+  # such as a patch for an older line.
+  version:
+    runs-on: ubuntu-latest
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: commit the version to package.json
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          current="$(jq -r .version package.json)"
+          if [ "$current" = "$version" ]; then
+            echo "package.json already says $version"
+            exit 0
+          fi
+          if [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+            echo "::notice::package.json says $current, which is above $version: left as it is"
+            exit 0
+          fi
+          sed -i -E "s/^(  \"version\": )\"[^\"]*\"/\1\"$version\"/" package.json
+          test "$(jq -r .version package.json)" = "$version"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Set the version in package.json to $version, the release just published." package.json
+          # A push with the workflow's own token starts no other workflow.
+          git push
