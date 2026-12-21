@@ -319,9 +319,10 @@ The details, for when you run Athena for real.
   the literal text.
 - **Page width.** A page's text is a reading column by default.
   **Settings → Page width** can widen it to the whole screen beside the
-  outline, kept with your account. The button beside a
-  page's save status, also *Full width* in the page menu and the palette,
-  gives one page a width of its own, for everyone who opens it.
+  outline, and the button beside a page's save status, also *Full width* in
+  the page menu and the palette, changes it for one page. Both are kept with
+  your account, so they follow you to every browser, and nobody else sees
+  them. Readers have the button too.
 - **Saving** is automatic, one second after you stop typing and every five
   seconds while you type. Unsaved text also stays in the browser until it is
   saved.

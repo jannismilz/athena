@@ -186,7 +186,7 @@ test('a click on a page in the tree shows its subpages, and only the arrow hides
   await expect(child).toBeVisible()
 })
 
-test('Full width is kept on the page, beside the save status, and wins over the setting', async ({
+test("Full width is each user's own for a page, beside the save status, and wins over their default", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -212,7 +212,7 @@ test('Full width is kept on the page, beside the save status, and wins over the 
   // Layout, not text: the page is not saved again.
   await expect(page.locator('.page-bar .status')).toHaveText('Saved')
 
-  // Kept on the server: a reload, and another browser, open it wide.
+  // Kept with your account: a reload, and another browser of yours, open it wide.
   await page.reload()
   await expect(page.locator('.tiptap')).toBeVisible()
   await expect(body).toHaveAttribute('data-width', 'full')
@@ -227,6 +227,32 @@ test('Full width is kept on the page, beside the save status, and wins over the 
   await elsewhere.goto(`/p/${created.path}`)
   await expect(elsewhere.locator('.page-body')).toHaveAttribute('data-width', 'full')
   await fresh.close()
+
+  // Someone who only reads the space has a width of their own, and yours stays.
+  const reader = await api<{ id: number }>(page, 'POST', '/users', {
+    username: 'wren',
+    password: 'wren-password-1234567',
+    role: 'member',
+  })
+  const { spaceId } = await api<{ spaceId: number }>(page, 'GET', `/pages/${created.id}`)
+  await api<unknown>(page, 'PUT', `/spaces/${spaceId}/members/${reader.id}`, { level: 'read' })
+  const wrens = await page.context().browser()!.newContext()
+  const wren = await wrens.newPage()
+  await login(wren, { username: 'wren', password: 'wren-password-1234567' })
+  await wren.goto(`/p/${created.path}`)
+  await expect(wren.getByText('Read only', { exact: true })).toBeVisible()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
+  await wren.locator('.page-bar').getByRole('button', { name: 'Full width' }).click()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'full')
+  await wren.locator('.page-bar').getByRole('button', { name: 'Full width' }).click()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
+  await wren.reload()
+  await expect(wren.locator('.tiptap')).toBeVisible()
+  await expect(wren.locator('.page-body')).toHaveAttribute('data-width', 'normal')
+  await wrens.close()
+  await page.reload()
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(body).toHaveAttribute('data-width', 'full')
 
   // Only this page: the other one keeps the setting, Normal.
   await page.goto(`/p/${other.path}`)

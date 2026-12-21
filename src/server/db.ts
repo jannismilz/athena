@@ -237,11 +237,18 @@ const MIGRATIONS: Array<{ name: string; sql: string }> = [
   {
     name: '006_page_width',
     sql: `
-      -- A page's own width, the same for everyone who opens it. NULL follows each reader's default.
-      ALTER TABLE pages ADD COLUMN width text CHECK (width IN ('normal', 'full'));
       -- Each user's default, for every page without a width of its own.
       ALTER TABLE users ADD COLUMN page_width text NOT NULL DEFAULT 'normal'
         CHECK (page_width IN ('normal', 'full'));
+
+      -- Each user's own width for single pages, where it differs from their default.
+      CREATE TABLE page_widths (
+        user_id integer NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        page_id integer NOT NULL REFERENCES pages (id) ON DELETE CASCADE,
+        width   text    NOT NULL CHECK (width IN ('normal', 'full')),
+        PRIMARY KEY (user_id, page_id)
+      );
+      CREATE INDEX page_widths_page_idx ON page_widths (page_id);
     `,
   },
 ]

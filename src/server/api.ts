@@ -24,7 +24,7 @@ import {
   setPassword,
   updateUser,
 } from './users.ts'
-import { getWidths, setDefaultWidth } from './widths.ts'
+import { getWidths, setDefaultWidth, setPageWidth } from './widths.ts'
 
 const id = (value: string): number => {
   const n = Number(value)
@@ -234,13 +234,18 @@ export function apiRoutes(services: Services): Hono<Env> {
     return c.json(await wiki.savePage({ id: id(c.req.param('id')) }, change, actorOf(c.var.user)))
   })
 
-  /** `{ width: 'normal' | 'full' | null }`; null follows each reader's setting. */
+  /**
+   * Your own width for a page you can read, `{ width: 'normal' | 'full' | null }`; null follows
+   * your default again. Answers with all your widths.
+   */
   app.put('/pages/:id/width', async c => {
     const { width } = await body(
       c.req.raw,
       z.object({ width: z.enum(['normal', 'full']).nullable() }),
     )
-    return c.json(await (await wikiFor(c)).setPageWidth({ id: id(c.req.param('id')) }, width))
+    const page = await (await wikiFor(c)).getPage(id(c.req.param('id')))
+    await setPageWidth(sql, c.var.user.id, page.id, width)
+    return c.json(await getWidths(sql, c.var.user.id))
   })
 
   app.post('/pages/:id/move', async c => {

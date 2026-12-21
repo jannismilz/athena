@@ -61,8 +61,8 @@ export function Settings() {
           ))}
         </div>
         <p className="small">
-          Kept with your account, for every page without a width of its own. The button beside a
-          page's save status gives it one, for everyone who opens it.
+          Kept with your account, for every page you have not given a width of its own with the
+          button beside its save status. Nobody else sees your widths.
         </p>
       </section>
 

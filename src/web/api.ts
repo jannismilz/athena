@@ -8,7 +8,6 @@ import type { ConnectedClient } from '../server/oauth.ts'
 import type {
   Page,
   PageSummary,
-  PageWidth,
   Resolved,
   TrashItem,
   Version,
@@ -19,7 +18,7 @@ import type { Member, MemberLevel, SpaceMembers } from '../server/spaces.ts'
 import type { Stats } from '../server/stats.ts'
 import type { NamedToken } from '../server/tokens.ts'
 import type { Role, User, UserRow } from '../server/users.ts'
-import type { Widths } from '../server/widths.ts'
+import type { PageWidth, Widths } from '../server/widths.ts'
 import type { Access } from '../shared/access.ts'
 
 /** A space with what you can do there: your level, and whether you own it. */
@@ -165,7 +164,7 @@ export const api = {
     target: { spaceId?: number; parentId: number | null; position?: number },
   ) => request<Page>('POST', `/pages/${id}/move`, target),
   setPageWidth: (id: number, width: PageWidth | null) =>
-    request<Page>('PUT', `/pages/${id}/width`, { width }),
+    request<Widths>('PUT', `/pages/${id}/width`, { width }),
   trashPage: (id: number) => request<{ trashed: number }>('DELETE', `/pages/${id}`),
 
   versions: (pageId: number) => get<VersionSummary[]>(`/pages/${pageId}/versions`),

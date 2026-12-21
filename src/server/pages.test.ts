@@ -318,25 +318,6 @@ describe('saving', () => {
       await sql`SELECT index_after > now() AS waiting, indexed_rev < rev AS stale FROM pages WHERE id = ${page.id}`
     expect(human).toEqual({ waiting: true, stale: true })
   })
-
-  test("a page's width is layout: no new rev, no version, no new author", async () => {
-    const page = await pages.createPage({ spaceId: work.id, title: 'Wide', markdown: 'x\n' }, ME)
-    expect(page.width).toBeNull()
-
-    const full = await pages.setPageWidth(page.id, 'full')
-    expect(full.width).toBe('full')
-    expect(full).toMatchObject({ rev: page.rev, updatedAt: page.updatedAt, updatedBy: ME.name })
-    expect(await pages.listVersions(page.id)).toHaveLength(1)
-    expect((await pages.getPage(page.id)).width).toBe('full')
-
-    // A save from the rev before the width changed is no conflict, and keeps the width.
-    const saved = await pages.savePage(page.id, { markdown: 'y\n', baseRev: page.rev }, CLAUDE)
-    expect(saved.width).toBe('full')
-
-    expect((await pages.setPageWidth(page.id, null)).width).toBeNull()
-    await pages.trashPage(page.id)
-    expect(pages.setPageWidth(page.id, 'full')).rejects.toBeInstanceOf(NotFoundError)
-  })
 })
 
 describe('trash', () => {

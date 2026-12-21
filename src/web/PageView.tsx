@@ -1,12 +1,13 @@
 /**
- * One page, editable in place: title, text, outline, save status, the page's width and the page
+ * One page, editable in place: title, text, outline, save status, your width for it and the page
  * menu. In a space you can only read, the same page without anything that would change it: the
  * editor is read-only, the title is text, nothing is ever saved and the menu offers only what reads.
+ * Your width is yours, so readers have the button too.
  */
 
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { parse, serialize } from '../shared/markdown.ts'
-import { api, errorText, type Page, type PageSummary, type PageWidth } from './api.ts'
+import { api, errorText, type Page, type PageSummary } from './api.ts'
 import { type Command, usePageCommands } from './commands.ts'
 import { PageEditor, usePageEditor } from './Editor.tsx'
 import { downloadText, markdownFile } from './export.ts'
@@ -15,7 +16,7 @@ import { Outline } from './Outline.tsx'
 import { Link, navigate, pageHref } from './router.tsx'
 import { clearDraft, type Draft, PageSaver, readDraft, type SaveStatus } from './saver.ts'
 import { confirm, copyText, fullTime, Menu, MenuItem, notify, timeAgo } from './ui.tsx'
-import { useWidth } from './width.ts'
+import { setPageWidth, usePageWidth } from './width.ts'
 import { freshPage, LAST_PATH_KEY, useWorkspace } from './workspace.ts'
 
 export function PageView({ page: initial, canWrite }: { page: Page; canWrite: boolean }) {
@@ -26,11 +27,7 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
   const [title, setTitle] = useState(initial.title)
   const [path, setPath] = useState(initial.path)
   const [moving, setMoving] = useState(false)
-  // The page's own width wins over the reader's setting.
-  const [ownWidth, setOwnWidth] = useState<PageWidth | null>(initial.width)
-  const readerWidth = useWidth()
-  const width = ownWidth ?? readerWidth
-  const widthSeq = useRef(0)
+  const width = usePageWidth(initial.id)
   const [draft, setDraft] = useState<Draft | null>(() => {
     // Text typed before you lost write access cannot be saved here any more.
     if (!canWrite) return null
@@ -84,7 +81,6 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
           if (editor.isDestroyed) return
           editor.commands.setContent(parse(page.markdown), { emitUpdate: false })
           setTitle(page.title)
-          setOwnWidth(page.width)
           slugTitle.current = page.title
           workspaceRef.current.patchPage(page)
           follow(page)
@@ -192,19 +188,8 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
     }
   }
 
-  /** Shown at once; a failed save puts the width back. Only the latest click's answer counts. */
-  const toggleWidth = async () => {
-    const before = ownWidth
-    const seq = ++widthSeq.current
-    setOwnWidth(width === 'full' ? 'normal' : 'full')
-    try {
-      const page = await api.setPageWidth(initial.id, width === 'full' ? 'normal' : 'full')
-      if (mounted.current && seq === widthSeq.current) setOwnWidth(page.width)
-    } catch (error) {
-      if (mounted.current && seq === widthSeq.current) setOwnWidth(before)
-      notify(errorText(error), { error: true })
-    }
-  }
+  /** Your own width for this page: readers have one too. */
+  const toggleWidth = () => setPageWidth(initial.id, width === 'full' ? 'normal' : 'full')
 
   const copyMarkdown = () => copyText(serialize(editor.getJSON()), 'Copied as Markdown')
 
@@ -252,12 +237,11 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
       run: copyMarkdown,
     },
     {
-      // This page's own width, for everyone who opens it. Settings has the default.
+      // Your width for this page, kept with your account. Settings has your default.
       id: 'width',
       group: 'This page',
       title: width === 'full' ? 'Normal width' : 'Full width',
       keywords: 'wide narrow layout column',
-      writes: true,
       run: toggleWidth,
     },
     {
@@ -287,19 +271,7 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
       <header className="page-bar">
         <Breadcrumbs pages={workspace.pages} pageId={initial.id} path={path} title={title} />
         {canWrite ? (
-          <>
-            <StatusBadge status={saver.status} error={saver.error} page={saver.page} />
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Full width"
-              aria-pressed={width === 'full'}
-              title={width === 'full' ? 'Normal width for this page' : 'Full width for this page'}
-              onClick={toggleWidth}
-            >
-              <WidthIcon full={width === 'full'} />
-            </button>
-          </>
+          <StatusBadge status={saver.status} error={saver.error} page={saver.page} />
         ) : (
           <span
             className="status status-read-only"
@@ -308,6 +280,16 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
             Read only
           </span>
         )}
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Full width"
+          aria-pressed={width === 'full'}
+          title={width === 'full' ? 'Normal width for this page' : 'Full width for this page'}
+          onClick={toggleWidth}
+        >
+          <WidthIcon full={width === 'full'} />
+        </button>
         <Menu label="Page actions" button={<Dots />} align="right">
           {menu.map(command => (
             <MenuItem key={command.id} danger={command.danger} onSelect={command.run}>
