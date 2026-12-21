@@ -15,6 +15,7 @@ import { Outline } from './Outline.tsx'
 import { Link, navigate, pageHref } from './router.tsx'
 import { clearDraft, type Draft, PageSaver, readDraft, type SaveStatus } from './saver.ts'
 import { confirm, copyText, fullTime, Menu, MenuItem, notify, timeAgo } from './ui.tsx'
+import { setWidth, useWidth } from './width.ts'
 import { freshPage, LAST_PATH_KEY, useWorkspace } from './workspace.ts'
 
 export function PageView({ page: initial, canWrite }: { page: Page; canWrite: boolean }) {
@@ -25,6 +26,7 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
   const [title, setTitle] = useState(initial.title)
   const [path, setPath] = useState(initial.path)
   const [moving, setMoving] = useState(false)
+  const width = useWidth()
   const [draft, setDraft] = useState<Draft | null>(() => {
     // Text typed before you lost write access cannot be saved here any more.
     if (!canWrite) return null
@@ -229,6 +231,14 @@ export function PageView({ page: initial, canWrite }: { page: Page; canWrite: bo
       title: 'Copy as Markdown',
       keywords: 'clipboard source',
       run: copyMarkdown,
+    },
+    {
+      // The global setting, not this page's own: every page follows it.
+      id: 'width',
+      group: 'This page',
+      title: width === 'full' ? 'Normal width' : 'Full width',
+      keywords: 'wide narrow layout column',
+      run: () => setWidth(width === 'full' ? 'normal' : 'full'),
     },
     {
       id: 'move',

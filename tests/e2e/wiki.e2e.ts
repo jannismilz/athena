@@ -185,3 +185,49 @@ test('a click on a page in the tree shows its subpages, and only the arrow hides
   await parent.click()
   await expect(child).toBeVisible()
 })
+
+test('Full width widens every page beside the outline, from the menu and from the settings', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const created = await openNewPage(
+    page,
+    'Width test',
+    '## First\n\nSome text.\n\n## Second\n\nMore text.\n',
+  )
+  const column = page.locator('.page-column')
+  const outline = page.getByRole('navigation', { name: 'Outline' })
+  await expect(outline).toBeVisible()
+  const normal = (await column.boundingBox())!.width
+
+  await page.getByRole('button', { name: 'Page actions' }).click()
+  await page.getByRole('menuitem', { name: 'Full width' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-width', 'full')
+  await expect.poll(async () => (await column.boundingBox())!.width).toBeGreaterThan(normal + 200)
+  await expect(outline).toBeVisible()
+  // The text ends where the outline's column begins.
+  const columnBox = (await column.boundingBox())!
+  expect(columnBox.x + columnBox.width).toBeLessThanOrEqual((await outline.boundingBox())!.x)
+
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-width', 'full')
+  await expect(page.locator('.tiptap')).toBeVisible()
+  expect((await column.boundingBox())!.width).toBeGreaterThan(normal + 200)
+  await page.getByRole('button', { name: 'Page actions' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Normal width' })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await page.goto('/settings')
+  const setting = page.getByRole('radiogroup', { name: 'Page width' })
+  await expect(setting.getByRole('radio', { name: 'Full' })).toHaveAttribute('aria-checked', 'true')
+  await setting.getByRole('radio', { name: 'Normal' }).click()
+  await expect(setting.getByRole('radio', { name: 'Normal' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+
+  await page.goto(`/p/${created.path}`)
+  await expect(page.locator('.tiptap')).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-width', 'normal')
+  expect((await column.boundingBox())!.width).toBe(normal)
+})

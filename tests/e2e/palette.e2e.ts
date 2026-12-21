@@ -79,6 +79,7 @@ test('the page menu lists the same page commands as the palette', async ({ page 
     'Export PDF',
     'Export Markdown',
     'Copy as Markdown',
+    'Full width',
     'Move…',
     'Move to trash',
   ]

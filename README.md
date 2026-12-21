@@ -291,7 +291,7 @@ The details, for when you run Athena for real.
 - **Command palette.** ⌘K (Ctrl+K) finds pages by title and by text, and runs
   commands: create a page or a space, go to a space, the trash, statistics or
   settings, act on the open page (history, PDF and Markdown export, copy as
-  Markdown, move, trash), show the space's members, rename, delete or leave
+  Markdown, page width, move, trash), show the space's members, rename, delete or leave
   the space, switch the theme, log out. Commands that would change a space
   you can only read are left out. Start with `>` for commands only. A name
   nothing has yet is offered as *Create page "…"* and *Create space "…"* once
@@ -317,6 +317,10 @@ The details, for when you run Athena for real.
   the PDF. The page stores only the marker `[TOC]` on a line of its own, so
   renaming a heading changes nothing else in the history. Write `\[TOC]` for
   the literal text.
+- **Page width.** A page's text is a reading column by default. *Full width*
+  in the page menu, the palette or **Settings → Page width** lets it use the
+  whole screen beside the outline, on every page. Like the theme, it is kept
+  per browser.
 - **Saving** is automatic, one second after you stop typing and every five
   seconds while you type. Unsaved text also stays in the browser until it is
   saved.

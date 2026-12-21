@@ -1,4 +1,4 @@
-/** `/settings`: theme, AI access (named tokens and approved OAuth clients), your password and log out. */
+/** `/settings`: theme, page width, AI access (named tokens and approved OAuth clients), your password and log out. */
 
 import { useCallback, useEffect, useState } from 'react'
 import { describeAccess } from '../shared/access.ts'
@@ -8,6 +8,7 @@ import { type AiLoginInput, api, type ConnectedClient, errorText, type NamedToke
 import { clearDrafts } from './saver.ts'
 import { setTheme, useThemeSetting } from './theme.ts'
 import { confirm, copyText, fullTime, Modal, notify, timeAgo } from './ui.tsx'
+import { setWidth, useWidth } from './width.ts'
 import { useWorkspace } from './workspace.ts'
 
 /** The dialog that is open: a new token, or the login being edited. */
@@ -18,6 +19,7 @@ type Editing =
 
 export function Settings() {
   const theme = useThemeSetting()
+  const width = useWidth()
   return (
     <div className="plain-page">
       <header className="plain-head">
@@ -35,6 +37,24 @@ export function Settings() {
               role="radio"
               aria-checked={theme === value}
               onClick={() => setTheme(value)}
+            >
+              {value[0]!.toUpperCase() + value.slice(1)}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="section">
+        <h2>Page width</h2>
+        <div className="segmented" role="radiogroup" aria-label="Page width">
+          {(['normal', 'full'] as const).map(value => (
+            // biome-ignore lint/a11y/useSemanticElements: styled radio buttons
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={width === value}
+              onClick={() => setWidth(value)}
             >
               {value[0]!.toUpperCase() + value.slice(1)}
             </button>
