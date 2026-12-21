@@ -2174,8 +2174,8 @@ a.list-main:hover .list-title {
 .history-list h1 {
   font-size: var(--text-xl);
   font-weight: 600;
-  margin: 0 0 var(--space-3);
-  padding: 0 var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 0 var(--space-3);
 }
 .history-list {
   overflow-y: auto;
@@ -2184,6 +2184,9 @@ a.list-main:hover .list-title {
   background: var(--bg);
 }
 .history-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -2191,8 +2194,9 @@ a.list-main:hover .list-title {
 .history-list button {
   display: flex;
   flex-direction: column;
+  gap: var(--space-1);
   width: 100%;
-  padding: var(--space-2);
+  padding: var(--space-3);
   border: 0;
   border-radius: var(--radius);
   background: transparent;
@@ -2207,7 +2211,7 @@ a.list-main:hover .list-title {
 .version-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   font-size: var(--text-md);
 }
 .who {
