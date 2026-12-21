@@ -27,7 +27,10 @@ import {
 
 const id = (value: string): number => {
   const n = Number(value)
-  if (!Number.isInteger(n) || n <= 0) throw new InvalidError(`Not an id: ${value}`)
+  // Above Postgres' integer, the query itself would fail.
+  if (!Number.isInteger(n) || n <= 0 || n > 2_147_483_647) {
+    throw new InvalidError(`Not an id: ${value}`)
+  }
   return n
 }
 

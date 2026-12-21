@@ -156,8 +156,10 @@ export function registerTools(
         await finish(true)
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
       } catch (error) {
-        const message = explain(error)
-        if (!isExpected(error)) log.error('tool failed', { tool: name, error: errorMessage(error) })
+        // An unexpected error may carry database details, which are for the log only.
+        const expected = isExpected(error)
+        const message = expected ? explain(error) : 'Something went wrong on the server.'
+        if (!expected) log.error('tool failed', { tool: name, error: errorMessage(error) })
         await finish(false, message)
         return { content: [{ type: 'text', text: message }], isError: true }
       }

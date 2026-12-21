@@ -359,6 +359,8 @@ function consentPage(
   nameInUse: boolean,
 ): Response {
   const target = new URL(grant.redirectUri)
+  // An app's own scheme, such as cursor://, has no origin.
+  const returnsTo = `${target.protocol}//${target.host}${target.pathname}`
   const shownName = client.metadata.client_name?.trim() || client.name
   const exceptions = Object.keys(form.access.spaces).length > 0
   const perSpace = spaces
@@ -373,7 +375,7 @@ function consentPage(
       'Connect an AI',
       `<h1>Connect an AI</h1>
       <p><strong>${escapeHtml(shownName)}</strong> asks to use your wiki. It returns to
-      <code>${escapeHtml(target.origin + target.pathname)}</code>.</p>
+      <code>${escapeHtml(returnsTo)}</code>.</p>
       ${form.error ? `<p class="error" role="alert">${escapeHtml(form.error)}</p>` : ''}
       <form method="post" action="/authorize">
         <input type="hidden" name="grant" value="${escapeHtml(signed)}">
