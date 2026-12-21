@@ -58,8 +58,8 @@ export function Users() {
         </button>
       </header>
       <p className="muted">
-        Nobody can register. Admins manage users and see nothing more of anyone's spaces
-        than a member does.
+        Nobody can register. Admins manage users and see nothing more of anyone's spaces than a
+        member does.
       </p>
       {error && <p className="error">{error}</p>}
       {!users && !error && <div className="loading" aria-busy="true" />}

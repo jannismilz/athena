@@ -227,11 +227,11 @@ function AiAccess() {
     <section className="section">
       <h2>AI access</h2>
       <p className="muted">
-        AI clients connect to <code>{location.origin}/mcp</code>. OAuth clients ask
-        for your approval once. Others use a named token. These are your own: each one appears in
-        the page history under its name and yours, such as <em>Claude ({user.username})</em>, and
-        can reach at most what you can, in the spaces you allow. A change, here or in your spaces,
-        applies to its next call.
+        AI clients connect to <code>{location.origin}/mcp</code>. OAuth clients ask for your
+        approval once. Others use a named token. These are your own: each one appears in the page
+        history under its name and yours, such as <em>Claude ({user.username})</em>, and can reach
+        at most what you can, in the spaces you allow. A change, here or in your spaces, applies to
+        its next call.
       </p>
       {error && <p className="error">{error}</p>}
 
