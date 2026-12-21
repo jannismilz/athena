@@ -67,19 +67,16 @@ export async function createUser(
 ): Promise<User> {
   const username = cleanUsername(input.username)
   const hash = await hashPassword(checkPassword(input.password))
-  try {
-    const [row] = await sql`
-      INSERT INTO users (username, password_hash, role)
-      VALUES (${username}, ${hash}, ${input.role})
-      RETURNING id, username, role, password_hash
-    `
-    return publicUser(toRecord(row!))
-  } catch (error) {
-    if ((error as { code?: string }).code === '23505') {
-      throw new InvalidError(`A user named "${username}" already exists.`)
-    }
-    throw error
-  }
+  // ON CONFLICT instead of catching the unique violation, so a taken name is not an ERROR in the
+  // Postgres log.
+  const [row] = await sql`
+    INSERT INTO users (username, password_hash, role)
+    VALUES (${username}, ${hash}, ${input.role})
+    ON CONFLICT (lower(username)) DO NOTHING
+    RETURNING id, username, role, password_hash
+  `
+  if (!row) throw new InvalidError(`A user named "${username}" already exists.`)
+  return publicUser(toRecord(row))
 }
 
 /** A new hash also changes the session key, so every session of the user ends. */
