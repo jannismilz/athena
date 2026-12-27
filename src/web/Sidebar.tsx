@@ -2,16 +2,43 @@
 
 import { createPage, PageTree } from './PageTree.tsx'
 import { Link, navigate, pageHref, useLocation } from './router.tsx'
+import { useSidebarLayout } from './sidebarLayout.ts'
 import { createSpace, deleteSpace, leaveSpace, renameSpace } from './spaceActions.ts'
 import { Menu, MenuItem } from './ui.tsx'
 import { useWorkspace } from './workspace.ts'
 
 export const isMac = navigator.platform.startsWith('Mac')
 
+/** The app's other places. `icon` is the path the compact layout draws in place of the label. */
+const FOOT_LINKS = [
+  {
+    href: '/trash',
+    label: 'Trash',
+    icon: 'M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4',
+  },
+  {
+    href: '/stats',
+    label: 'Statistics',
+    icon: 'M2 13.5h12M3.5 13.5V9h2v4.5M7 13.5v-11h2v11M10.5 13.5V6h2v7.5',
+  },
+  {
+    href: '/settings',
+    label: 'Settings',
+    icon: 'M6.8 3.6L6.9 1.8L9.1 1.8L9.2 3.6L10.3 4L11.6 2.9L13.1 4.4L12 5.7L12.4 6.8L14.2 6.9L14.2 9.1L12.4 9.2L12 10.3L13.1 11.6L11.6 13.1L10.3 12L9.2 12.4L9.1 14.2L6.9 14.2L6.8 12.4L5.7 12L4.4 13.1L2.9 11.6L4 10.3L3.6 9.2L1.8 9.1L1.8 6.9L3.6 6.8L4 5.7L2.9 4.4L4.4 2.9L5.7 4ZM10 8a2 2 0 1 1-4 0a2 2 0 1 1 4 0',
+  },
+  {
+    href: '/users',
+    label: 'Users',
+    icon: 'M8.5 5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M1.5 13.5v-1a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v1M10.5 2.6a2.5 2.5 0 0 1 0 4.8M12 9.6a3 3 0 0 1 2.5 2.9v1',
+    admin: true,
+  },
+]
+
 export function Sidebar({ onClose }: { onClose: () => void }) {
   const { user, spaces, space, canWrite, reloadSpaces, reloadPages, openPalette, openMembers } =
     useWorkspace()
   const location = useLocation()
+  const compact = useSidebarLayout() === 'compact'
 
   const here = location.path
   return (
@@ -98,20 +125,25 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
         </>
       )}
 
-      <div className="sidebar-foot">
-        <Link href="/trash" aria-current={here === '/trash' ? 'page' : undefined}>
-          Trash
-        </Link>
-        <Link href="/stats" aria-current={here === '/stats' ? 'page' : undefined}>
-          Statistics
-        </Link>
-        <Link href="/settings" aria-current={here === '/settings' ? 'page' : undefined}>
-          Settings
-        </Link>
-        {user.role === 'admin' && (
-          <Link href="/users" aria-current={here === '/users' ? 'page' : undefined}>
-            Users
-          </Link>
+      <div className={`sidebar-foot ${compact ? 'compact' : ''}`}>
+        {FOOT_LINKS.filter(link => !link.admin || user.role === 'admin').map(
+          ({ href, label, icon }) => (
+            <Link
+              key={href}
+              href={href}
+              aria-current={here === href ? 'page' : undefined}
+              aria-label={compact ? label : undefined}
+              title={compact ? label : undefined}
+            >
+              {compact ? (
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <path d={icon} fill="none" stroke="currentColor" strokeWidth="1.4" />
+                </svg>
+              ) : (
+                label
+              )}
+            </Link>
+          ),
         )}
       </div>
     </nav>

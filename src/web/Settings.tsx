@@ -1,4 +1,4 @@
-/** `/settings`: theme, page width, AI access (named tokens and approved OAuth clients), your password and log out. */
+/** `/settings`: theme, sidebar, page width, AI access (named tokens and approved OAuth clients), your password and log out. */
 
 import { useCallback, useEffect, useState } from 'react'
 import { describeAccess } from '../shared/access.ts'
@@ -6,6 +6,7 @@ import { MIN_PASSWORD_LENGTH } from '../shared/users.ts'
 import { AiLoginDialog } from './AiLoginDialog.tsx'
 import { type AiLoginInput, api, type ConnectedClient, errorText, type NamedToken } from './api.ts'
 import { clearDrafts } from './saver.ts'
+import { setSidebarLayout, useSidebarLayout } from './sidebarLayout.ts'
 import { setTheme, useThemeSetting } from './theme.ts'
 import { confirm, copyText, fullTime, Modal, notify, timeAgo } from './ui.tsx'
 import { setWidth, useWidth } from './width.ts'
@@ -19,6 +20,7 @@ type Editing =
 
 export function Settings() {
   const theme = useThemeSetting()
+  const sidebar = useSidebarLayout()
   const width = useWidth()
   return (
     <div className="plain-page">
@@ -42,6 +44,27 @@ export function Settings() {
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="section">
+        <h2>Sidebar</h2>
+        <div className="segmented" role="radiogroup" aria-label="Sidebar">
+          {(['normal', 'compact'] as const).map(value => (
+            // biome-ignore lint/a11y/useSemanticElements: styled radio buttons
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={sidebar === value}
+              onClick={() => setSidebarLayout(value)}
+            >
+              {value[0]!.toUpperCase() + value.slice(1)}
+            </button>
+          ))}
+        </div>
+        <p className="small">
+          Compact shows the links at the bottom of the sidebar as icons. Kept in this browser.
+        </p>
       </section>
 
       <section className="section">

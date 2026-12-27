@@ -323,6 +323,9 @@ The details, for when you run Athena for real.
   the page menu and the palette, changes it for one page. Both are kept with
   your account, so they follow you to every browser, and nobody else sees
   them. Readers have the button too.
+- **Sidebar.** **Settings → Sidebar → Compact** turns the links at the bottom of
+  the sidebar into one row of icons, named when you point at them. Each browser
+  keeps its own choice, like the theme.
 - **Saving** is automatic, one second after you stop typing and every five
   seconds while you type. Unsaved text also stays in the browser until it is
   saved.
