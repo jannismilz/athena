@@ -514,6 +514,13 @@ button.tree-toggle:hover {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+.sidebar-foot.compact {
+  flex-direction: row;
+}
+.sidebar-foot.compact a {
+  flex: 1;
+  justify-content: center;
+}
 
 @media (max-width: 760px) {
   :root {

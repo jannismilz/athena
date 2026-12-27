@@ -319,6 +319,29 @@ test("Full width is each user's own for a page, beside the save status, and wins
   )
 })
 
+test('the compact sidebar shows its bottom links as icons with a tooltip', async ({ page }) => {
+  await page.goto('/settings')
+  const foot = page.locator('.sidebar-foot')
+  const setting = page.getByRole('radiogroup', { name: 'Sidebar' })
+  await expect(foot).toHaveText('TrashStatisticsSettingsUsers')
+
+  await setting.getByRole('radio', { name: 'Compact' }).click()
+  await expect(foot).toHaveText('')
+  for (const name of ['Trash', 'Statistics', 'Settings', 'Users']) {
+    await expect(foot.getByRole('link', { name })).toHaveAttribute('title', name)
+  }
+
+  // Kept in the browser, and the icons are still links.
+  await page.reload()
+  await expect(foot).toHaveText('')
+  await foot.getByRole('link', { name: 'Trash' }).click()
+  await expect(page).toHaveURL(/\/trash$/)
+
+  await foot.getByRole('link', { name: 'Settings' }).click()
+  await setting.getByRole('radio', { name: 'Normal' }).click()
+  await expect(foot).toHaveText('TrashStatisticsSettingsUsers')
+})
+
 test('on a phone the bar with the drawer stays at the top, the page bar under it', async ({
   page,
 }) => {
